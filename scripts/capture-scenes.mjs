@@ -36,6 +36,13 @@ const cityGoal = (district, radius, phi, theta, extra = '') =>
   `(()=>{const c=window.__city;const w=c.getWorld();const t=w.districts.${district}.focus.clone();${extra}` +
   `c.setGoal({target:t,radius:${radius},phi:${phi},theta:${theta},rate:6});return 1})()`;
 const duelCam = (...v) => `(()=>{window.__duelStage.debugCam=[${v.join(',')}];return 1})()`;
+/** Put the map camera over one city (found by its hit mesh) at `polar` from vertical, `len` away. */
+const mapCity = (id, polar, len, azimuth = 0) =>
+  `(()=>{const m=window.__map;const s=m.terrain.mesh.parent;let p=null;` +
+  `s.traverse(o=>{if(!p&&o.userData&&o.userData.cityId==='${id}')p=o.getWorldPosition(o.position.clone())});` +
+  `if(!p)return 0;p.y=0;m.controls.target.copy(p);` +
+  `m.camera.position.set(p.x+Math.sin(${polar})*Math.sin(${azimuth})*${len},Math.cos(${polar})*${len},p.z+Math.sin(${polar})*Math.cos(${azimuth})*${len});` +
+  `m.controls.update();return 1})()`;
 
 const READY = {
   map: '!!window.__map',
@@ -62,6 +69,18 @@ const SCENES = {
       { name: 'province_jing', eval: "window.__map.api.flyToProvince('jing')", wait: 3500 },
       { name: 'near_cities', eval: mapTilt(0.62, 26), wait: 1500 },
       { name: 'near_lowangle', eval: mapTilt(0.97, 27), wait: 1500 },
+    ],
+  },
+  mapcities: {
+    url: '/?faction=shu&lang=en&mapDebug=1&mapView=terrain',
+    ready: READY.map,
+    settle: 4500,
+    shots: [
+      { name: 'hanzhong_close', eval: mapCity('hanzhong', 0.62, 26), wait: 1800 },
+      { name: 'hanzhong_lowangle', eval: mapCity('hanzhong', 1.0, 26, 0.5), wait: 1800 },
+      { name: 'jiange_close', eval: mapCity('jiange', 0.62, 26), wait: 1800 },
+      { name: 'chengdu_close', eval: mapCity('chengdu', 0.62, 26), wait: 1800 },
+      { name: 'chengdu_lowangle', eval: mapCity('chengdu', 1.0, 26, -0.4), wait: 1800 },
     ],
   },
   mapmarch: {

@@ -194,7 +194,9 @@ describe('City aspects: farming, trade, drill and the people', () => {
     const even = moraleOf(base);
     const drilled = moraleOf(withCity(base, 'chengdu', { drill: 100 }));
     const raw = moraleOf(withCity(base, 'chengdu', { drill: 0 }));
-    expect(drilled.attacker).toBe(even.attacker + 12);
+    // Morale tops out at 100; Chengdu's commander already lifts the army close to it
+    expect(drilled.attacker).toBe(Math.min(100, even.attacker + 12));
+    expect(drilled.attacker).toBeGreaterThan(even.attacker);
     expect(raw.attacker).toBe(even.attacker - 12);
     expect(drilled.defender).toBe(even.defender);
 

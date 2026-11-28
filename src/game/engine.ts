@@ -1966,8 +1966,12 @@ function seededRng(seedText: string): () => number {
   };
 }
 
-/** How many simulated battles stand behind a War Room forecast. */
-export const FORECAST_SAMPLES = 40;
+/**
+ * How many simulated battles stand behind a War Room forecast. Each battle is a coin toss weighted
+ * by the odds, so the forecast lands within about ±11 points of the true chance (95% of the time)
+ * at 80 battles, against ±15 at 40; one forecast takes a fraction of a second and is memoised.
+ */
+export const FORECAST_SAMPLES = 80;
 
 /** What the campaign situation contributes on the grid, as short tags for the War Room. */
 function describeAssaultModifiers(state: GameState, config: TacticalBattleConfig): BattleModifierTag[] {
@@ -2336,7 +2340,8 @@ export function applyTacticalBattleOutcome(
     updatedCities[toCity.id] = {
       ...toCity,
       owner: attackerFaction,
-      troops: Math.max(1000, survivingAttackers),
+      // Only the men who fought their way in hold it; a costly capture leaves a thin garrison.
+      troops: survivingAttackers,
       defense: Math.max(1, toCity.defense - 1),
       drill: clamp(victorDrill + DRILL_VICTORY_GAIN, 0, 100),
       support: SUPPORT_AFTER_CONQUEST,
@@ -2365,7 +2370,7 @@ export function applyTacticalBattleOutcome(
     // A garrison that held its walls is the better for it; the people inside paid for the siege.
     updatedCities[toCity.id] = {
       ...toCity,
-      troops: Math.max(500, Math.min(toCity.troops, outcome.defenderRemainingTroops)),
+      troops: Math.min(toCity.troops, outcome.defenderRemainingTroops),
       drill: clamp(toCity.drill + DRILL_HELD_GAIN, 0, 100),
       support: clamp(toCity.support - SUPPORT_COST_SIEGE, 0, 100),
     };

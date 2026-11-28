@@ -35,7 +35,7 @@ import {
   cityTier,
   createCityKit,
 } from './map/mapCities.js';
-import { FACTION_PIGMENT, PAPER_RELIEF, buildMapTerrain } from './map/mapTerrain.js';
+import { FACTION_PIGMENT, PAPER_RELIEF, buildMapTerrain, type CityRing } from './map/mapTerrain.js';
 import { WORLD_H, WORLD_W, buildMapWorld, mapToWorld } from './map/mapWorld.js';
 import type { ActiveMapMarch } from './StrategyMap.js';
 import { Art } from './ui/Art.js';
@@ -99,7 +99,6 @@ interface CityMarker {
   root: THREE.Group;
   model: THREE.Group;
   shadow: THREE.Mesh;
-  ring: THREE.Mesh;
   baseY: number;
   labelLift: number;
   signature: string;
@@ -526,12 +525,10 @@ export function WebGLStrategyMap({
         model.scale.setScalar(CITY_SCALE_NEAR);
         const shadow = kit.blob(radius * 1.25);
         shadow.position.y = 0.05;
-        const ring = kit.ring();
-        ring.position.y = 0.2;
         const hit = kit.hit(radius * 1.1);
         hit.position.y = 1.3;
         hit.userData = { cityId: city.id };
-        root.add(shadow, model, ring, hit);
+        root.add(shadow, model, hit);
         scene.add(root);
         hitMeshes.push(hit);
         markers.set(city.id, {
@@ -539,7 +536,6 @@ export function WebGLStrategyMap({
           root,
           model,
           shadow,
-          ring,
           baseY,
           labelLift: cityLabelHeight(city),
           signature: citySignature(city),
@@ -801,6 +797,7 @@ export function WebGLStrategyMap({
         const paperModelFade = 1 - smooth(0.55, 0.88, paper);
         const chiefScale = (CITY_SCALE_NEAR + (CITY_SCALE_FAR - CITY_SCALE_NEAR) * level) * paperModelFade;
         const minorScale = CITY_SCALE_NEAR * (1 - level) * paperModelFade;
+        const rings: CityRing[] = [];
         for (const marker of markers.values()) {
           const city = cur.state.cities[marker.id];
           if (!city) continue;
@@ -832,17 +829,19 @@ export function WebGLStrategyMap({
             marker.id === cur.selectedCityId ||
             route?.fromCityId === marker.id ||
             route?.pincerFromCityId === marker.id;
-          const mat = marker.ring.material as THREE.MeshBasicMaterial;
           if (isTarget || isSelected) {
-            const pulse = 1 + Math.sin(elapsed * (isTarget ? 6 : 3.4)) * (isTarget ? 0.1 : 0.05);
-            const ringSize = Math.max(0.55, marker.scale / CITY_SCALE_NEAR);
-            marker.ring.scale.setScalar(marker.radius * 1.25 * pulse * ringSize);
-            mat.color.setHex(isTarget ? 0xd4614c : 0xdcbb6e);
-            mat.opacity = 0.92;
-          } else {
-            mat.opacity = 0;
+            // Brushed on the ground by the terrain; the chosen city's ring goes first
+            const ring = {
+              x: city.x,
+              y: city.y,
+              radius: marker.radius * 1.25 * Math.max(0.55, marker.scale / CITY_SCALE_NEAR),
+              target: isTarget,
+            };
+            if (isSelected) rings.unshift(ring);
+            else rings.push(ring);
           }
         }
+        terrain.setRings(rings);
 
         // The army on the march
         const march = cur.activeMapMarch ?? debug.march;

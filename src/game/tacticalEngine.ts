@@ -63,10 +63,13 @@ export const FIRE_ATTACK_DAMAGE = 700;
 export const FIRE_SPREAD_DAMAGE = 380;
 /**
  * Standing in Blazing Fire burns this share of a squad each round, up to a cap - a blaze is only
- * so wide, so it must not melt a 12,000-man squad four times faster than a 3,000-man one.
+ * so wide, so it must not melt a 12,000-man squad four times faster than a 3,000-man one beside it.
+ * The cap is a share of all the men who began the battle (600 when 10,000 meet 10,000), so a blaze
+ * is as big as the battle it is set in: a fixed cap let large armies shrug off fires that small
+ * ones died in, and a blaze set by a handful of men cannot burn through a host.
  */
 export const BURN_SHARE = 0.14;
-export const BURN_CAP = 600;
+export const BURN_CAP_SHARE = 0.03;
 /**
  * Enemy squads that must stand next to a squad for it to count as encircled - the same three
  * (the striker plus two more) that earn the "Encircled!" attack bonus. An encircled squad whose
@@ -621,19 +624,23 @@ export function createTacticalBattle(
     (config.pincerFromCityId ? gameState.cities[config.pincerFromCityId]?.drill : undefined) ?? 50
   );
   const defDrill = drillMoraleBonus(targetCity?.drill ?? 50);
+  // ...and the heart its commander puts into it
+  const defHeroes = getCityGenerals(gameState, config.toCityId);
+  const atkCommand = commanderMoraleBonus([leadAtkHero, deputyAtkHero, thirdAtkHero]);
+  const defCommand = commanderMoraleBonus(defHeroes.slice(0, 4));
 
   const duelMoraleAtk =
     (config.initialDuelResult?.winner === 'attacker'
       ? 96
       : config.initialDuelResult?.winner === 'defender'
         ? 68
-        : 84) + atkDrill;
+        : 84) + atkDrill + atkCommand;
   const duelMoraleDef =
     (config.initialDuelResult?.winner === 'defender'
       ? 96
       : config.initialDuelResult?.winner === 'attacker'
         ? 66
-        : 84) + defDrill;
+        : 84) + defDrill + defCommand;
 
   const units: TacticalUnit[] = [];
 
@@ -722,7 +729,6 @@ export function createTacticalBattle(
   }
 
   // Defender Squads (up to 3 stationed heroes + Garrison Captain on Gate/Citadel)
-  const defHeroes = getCityGenerals(gameState, config.toCityId);
   const defCount = Math.max(3, Math.min(4, defHeroes.length + (defHeroes.length < 3 ? 1 : 0)));
   // The garrison starts behind its works: two squads in the gateways, the rest manning the walls
   // beside them. (Squads posted outside the walls were cut down before they could fall back.)
@@ -884,6 +890,41 @@ function rampartCoverAgainst(
   return getRampartDefBonus(state) * (siegeEngines ? SIEGE_PLAN_RAMPART_FACTOR : 1);
 }
 
+/**
+ * Frontage: only so many men can climb a stretch of wall, crowd a gateway or storm the citadel at
+ * once. Against a defender holding the works, an attacking squad's men count in full up to the
+ * frontage - this many times the men that defender was posted with - and each man beyond it only by
+ * FRONTAGE_OVERFLOW: he waits his turn at the ladders, or steps into a gap when one falls. Being a
+ * ratio of the two squads, the limit decides a battle the same way at any size; higher walls narrow
+ * it. Off the works - in the open, or through a gate that has fallen - numbers count in full.
+ */
+export const FRONTAGE_BASE = 1.6;
+export const FRONTAGE_PER_LEVEL = 0.15;
+export const FRONTAGE_MIN = 0.6;
+export const FRONTAGE_OVERFLOW = 0.25;
+
+/** How many times a defender's own numbers can assault it at once on these walls. */
+export function getWallFrontage(state: TacticalBattleState): number {
+  return Math.max(FRONTAGE_MIN, FRONTAGE_BASE - FRONTAGE_PER_LEVEL * state.cityDefense);
+}
+
+/** The men of `striker` that count against `target`: all of them, unless the target holds the works. */
+export function menBroughtToBear(
+  state: TacticalBattleState,
+  striker: TacticalUnit,
+  target: TacticalUnit
+): number {
+  const men = Math.max(0, striker.troops);
+  if (striker.side !== 'attacker' || !isOnRampart(state, target)) return men;
+  const frontage = Math.max(1, target.maxTroops) * getWallFrontage(state);
+  return men <= frontage ? men : frontage + (men - frontage) * FRONTAGE_OVERFLOW;
+}
+
+/** How hard `striker` hits `target` for its numbers, after the frontage of the walls. */
+function strengthAgainst(state: TacticalBattleState, striker: TacticalUnit, target: TacticalUnit): number {
+  return strengthOfTroops(menBroughtToBear(state, striker, target));
+}
+
 function heroOfUnit(state: TacticalBattleState, unit: TacticalUnit): General | undefined {
   return unit.heroId ? state.preBattleHeroes[unit.heroId] : undefined;
 }
@@ -917,12 +958,36 @@ export function getActiveUnitBond(
   return best;
 }
 
+/** The squad size whose blows land at the base figures: 920 a blow, 700 for a Fire Attack, and so on. */
+export const REFERENCE_SQUAD_TROOPS = 3000;
+
+/**
+ * How hard `troops` men hit for their numbers: in step with their size, measured against a squad of
+ * REFERENCE_SQUAD_TROOPS. Losses break morale as a share of a squad, so hitting power that grows in
+ * step with size leaves a battle decided by how the armies compare, not how big they are: 1,000
+ * against 1,000 behind walls goes the way 9,000 against 9,000 does. (Growing only with the square
+ * root, small battles killed a far larger share per blow, and the side that struck first won them.)
+ */
+function strengthOfTroops(troops: number): number {
+  return Math.max(0, troops) / REFERENCE_SQUAD_TROOPS;
+}
+
 /**
  * How hard a squad hits for its size. Every source of damage a squad deals - blows, gate battering,
  * Fire Attack, signature skills - scales by this, so a token squad cannot burn or cleave like an army.
  */
 function squadStrengthFactor(unit: TacticalUnit): number {
-  return Math.sqrt(Math.max(400, unit.troops) / 3000);
+  return strengthOfTroops(unit.troops);
+}
+
+/**
+ * The least a blow does: `floor` for a squad of REFERENCE_SQUAD_TROOPS or more, and proportionally
+ * less for a smaller one. Scaled this way the floor only catches a blow that walls, cover and
+ * leadership have ground down to almost nothing; were it fixed, a few hundred men would always do
+ * the full floor and the walls would stop counting against them.
+ */
+function minimumBlow(floor: number, troops: number): number {
+  return Math.max(1, Math.round(floor * Math.min(1, Math.max(0, troops) / REFERENCE_SQUAD_TROOPS)));
 }
 
 /** Stone works do not hold a blaze: walls, gates and the citadel never become Blazing Fire tiles. */
@@ -930,16 +995,115 @@ function isStoneWorks(tile: TacticalTile): boolean {
   return tile.type === 'wall' || tile.type === 'gate' || tile.type === 'citadel';
 }
 
-/** Men a squad loses for standing in (or being dragged into) Blazing Fire for a round. */
-function burnCasualties(unit: TacticalUnit, share = BURN_SHARE): number {
-  return Math.min(unit.troops, BURN_CAP, Math.max(200, Math.round(unit.maxTroops * share)));
+/**
+ * Men a squad loses for standing in (or being dragged into) Blazing Fire for a round: a share of
+ * its strength, at least 200 - proportionally fewer for a squad under REFERENCE_SQUAD_TROOPS.
+ */
+function burnCasualties(state: TacticalBattleState, unit: TacticalUnit, share = BURN_SHARE): number {
+  const cap = Math.max(1, Math.round(BURN_CAP_SHARE * (state.attackerStartTroops + state.defenderStartTroops)));
+  return Math.min(
+    unit.troops,
+    cap,
+    Math.max(minimumBlow(200, unit.troops), Math.round(unit.maxTroops * share))
+  );
 }
 
-/** Morale a squad loses when `damage` of its men fall in one blow, plus any flat psychological shock. */
-function moraleLossFromCasualties(damage: number, unit: TacticalUnit, shock = 0): number {
-  if (damage <= 0) return shock;
-  const share = Math.min(1, damage / Math.max(1, unit.maxTroops));
-  return Math.round(share * MORALE_LOSS_PER_FULL_STRENGTH) + shock;
+// ==================== THE COMMANDER ====================
+//
+// A general does not only fight with the squad he leads. The army's commander - the living general
+// with the highest Command on a side - sets how the whole army fights: every squad hits and holds
+// a little better or worse for him (his aura), shrugs off losses that would break a worse-led
+// army (steadiness), and marches out in better heart. Should he fall, the army loses all three.
+
+/** Command at which a commander neither helps nor hinders his army. */
+export const COMMAND_BASELINE = 70;
+/** A side with no general on the field is led by captains, worse than an ordinary general. */
+export const LEADERLESS_COMMAND = 60;
+/** ATK and DEF every squad gains per point of its commander's Command above the baseline. */
+export const COMMAND_AURA_PER_POINT = 0.006;
+const COMMAND_AURA_MIN = -0.06;
+const COMMAND_AURA_MAX = 0.18;
+/** Share of morale loss taken away per point of Command above the baseline. */
+export const COMMAND_STEADINESS_PER_POINT = 0.01;
+const STEADINESS_MIN = 0.75;
+const STEADINESS_MAX = 1.1;
+/** Starting morale per point of the commander's Command above the baseline. */
+export const COMMAND_MORALE_PER_POINT = 0.3;
+
+/** The living general with the highest Command on `side`, if any is still on the field. */
+export function getSideCommander(state: TacticalBattleState, side: TacticalSide): TacticalUnit | undefined {
+  let best: TacticalUnit | undefined;
+  for (const u of state.units) {
+    if (u.side !== side || u.defeated || !u.heroId) continue;
+    if (!best || u.command > best.command) best = u;
+  }
+  return best;
+}
+
+function sideCommand(state: TacticalBattleState, side: TacticalSide): number {
+  return getSideCommander(state, side)?.command ?? LEADERLESS_COMMAND;
+}
+
+/** ATK and DEF the commander's leadership lends every squad of his side. */
+export function commandAura(state: TacticalBattleState, side: TacticalSide): number {
+  return clamp(
+    (sideCommand(state, side) - COMMAND_BASELINE) * COMMAND_AURA_PER_POINT,
+    COMMAND_AURA_MIN,
+    COMMAND_AURA_MAX
+  );
+}
+
+/** How much of a blow's shock reaches a squad's morale under its commander (1 = all of it). */
+export function commandSteadiness(state: TacticalBattleState, side: TacticalSide): number {
+  return clamp(
+    1 - (sideCommand(state, side) - COMMAND_BASELINE) * COMMAND_STEADINESS_PER_POINT,
+    STEADINESS_MIN,
+    STEADINESS_MAX
+  );
+}
+
+/** How a commander's leadership shows in an attack preview, for the striking or the struck side. */
+function commanderTag(
+  state: TacticalBattleState,
+  side: TacticalSide,
+  aura: number,
+  stat: 'ATK' | 'DEF',
+  ownSide: boolean
+): ArtOfWarPrincipleTag {
+  const commander = getSideCommander(state, side);
+  const pct = Math.round(aura * 100);
+  const value = `${pct >= 0 ? '+' : ''}${pct}% ${stat}`;
+  // The battle screen calls out a tag by its first word, so each label leads with one that reads alone
+  const label: LocalizedText = commander
+    ? ownSide
+      ? { en: `Leadership of ${commander.name.en} (CMD ${commander.command})`, zh: `${commander.name.zh}统军（统率 ${commander.command}）` }
+      : { en: `Enemy leadership of ${commander.name.en} (CMD ${commander.command})`, zh: `敌将${commander.name.zh}统军（统率 ${commander.command}）` }
+    : ownSide
+      ? { en: 'Leaderless army: no general in command', zh: '军中无主将' }
+      : { en: 'Leaderless enemy: no general in command', zh: '敌军无主将' };
+  // Good for the striker when its own commander helps or the enemy's hinders
+  return { id: ownSide ? 'commander_atk' : 'commander_def', label, value, positive: ownSide ? aura >= 0 : aura < 0 };
+}
+
+/** Starting morale an army gains or loses from the best Command among the generals marching with it. */
+function commanderMoraleBonus(heroes: Array<General | undefined>): number {
+  const best = heroes.reduce((top, h) => (h && h.command > top ? h.command : top), -1);
+  const command = best < 0 ? LEADERLESS_COMMAND : best;
+  return Math.round((command - COMMAND_BASELINE) * COMMAND_MORALE_PER_POINT);
+}
+
+/**
+ * Morale a squad loses when `damage` of its men fall in one blow, plus any flat psychological
+ * shock, softened or sharpened by how steady its commander keeps the army.
+ */
+function moraleLossFromCasualties(
+  state: TacticalBattleState,
+  damage: number,
+  unit: TacticalUnit,
+  shock = 0
+): number {
+  const share = damage <= 0 ? 0 : Math.min(1, damage / Math.max(1, unit.maxTroops));
+  return Math.round((share * MORALE_LOSS_PER_FULL_STRENGTH + shock) * commandSteadiness(state, unit.side));
 }
 
 // ==================== MOVEMENT & PATHFINDING ====================
@@ -1095,6 +1259,12 @@ export function previewAttack(
   atkMult *= 0.72 + (attacker.morale / 100) * 0.42;
   defMult *= 0.78 + (defender.morale / 100) * 0.34;
 
+  // Each army fights as well as its commander leads it
+  const atkAura = commandAura(state, attacker.side);
+  const defAura = commandAura(state, defender.side);
+  atkMult += atkAura;
+  defMult += defAura;
+
   // 1. Sun Tzu Ch. 9: High Ground Advantage (居高临下)
   if ((atkTile.type === 'hill' || atkTile.type === 'wall') && defTile.type !== 'hill' && defTile.type !== 'wall') {
     atkMult += 0.15;
@@ -1205,6 +1375,16 @@ export function previewAttack(
         ? { en: `Walls Lv.${state.cityDefense} (weakened by Siege Engines)`, zh: `城防 Lv.${state.cityDefense}（器械削弱）` }
         : { en: `City Walls Lv.${state.cityDefense}`, zh: `城墙城门 Lv.${state.cityDefense}` },
       value: `+${Math.round(rampart * 100)}% DEF`,
+      positive: false,
+    });
+  }
+  const menInAction = menBroughtToBear(state, attacker, defender);
+  if (menInAction < attacker.troops) {
+    principles.push({
+      id: 'wall_frontage',
+      label: { en: 'Narrow Frontage on the Walls', zh: '城上地狭，兵多难展' },
+      // A blow hits in step with the men in it, so the men held back come straight off its weight
+      value: `-${Math.round((1 - menInAction / Math.max(1, attacker.troops)) * 100)}% ATK`,
       positive: false,
     });
   }
@@ -1420,35 +1600,57 @@ export function previewAttack(
     });
   }
 
-  const troopFactor = squadStrengthFactor(attacker);
-  const rawDamage = 920 * troopFactor * Math.max(0.45, atkMult) / Math.max(0.55, defMult);
-  const estimatedDamage = Math.min(defender.troops, Math.max(180, Math.round(rawDamage)));
-
-  // Counter-attack if defender survives and attacker is within defender's attack range
-  const dist = manhattan(attacker.row, attacker.col, defender.row, defender.col);
-  const defRange = getUnitEffectiveAttackRange(state, defender);
-  let counterDamage = 0;
-  if (defender.troops - estimatedDamage > 0 && dist <= defRange && defender.disorderedTurns === 0) {
-    const survivingFactor = Math.sqrt(Math.max(300, defender.troops - estimatedDamage) / 3000);
-    const medShield = sideHasTech(state, attacker.side, 'medicine') ? 0.78 : 1.0;
-    // A Mountain Ambush plan strikes from cover: attackers take 20% less in return.
-    const ambushPlan = attacker.side === 'attacker' && tactic === 'ambush' ? 0.8 : 1.0;
-    counterDamage = Math.max(
-      0,
-      Math.min(
-        attacker.troops - 1,
-        Math.max(80, Math.round(420 * survivingFactor * (defender.war / 80) * medShield * ambushPlan))
-      )
-    );
+  // The commanders go last: the battle screen calls out the first positive tag on each blow, and
+  // that should be the situation on the ground, not who leads the army
+  for (const tag of [
+    commanderTag(state, attacker.side, atkAura, 'ATK', true),
+    commanderTag(state, defender.side, defAura, 'DEF', false),
+  ]) {
+    if (!/^[+-]?0%/.test(tag.value)) principles.push(tag);
   }
 
+  const troopFactor = strengthOfTroops(menInAction);
+  const rawDamage = 920 * troopFactor * Math.max(0.45, atkMult) / Math.max(0.55, defMult);
+  const estimatedDamage = Math.min(
+    defender.troops,
+    Math.max(minimumBlow(180, attacker.troops), Math.round(rawDamage))
+  );
+
   // Morale follows the share of the squad that falls (plus a jolt when surrounded), never the hit count.
-  const moraleDrop = moraleLossFromCasualties(
+  const moraleDrop = moraleLossFromCasualties(state, 
     estimatedDamage,
     defender,
     !immuneFlank && extraAllies >= 2 ? 8 : 0
   );
-  const counterMoraleDrop = moraleLossFromCasualties(counterDamage, attacker);
+  // A squad whose morale breaks under the blow flees or surrenders (see applyDamageToUnit): it
+  // does not strike back on its way out.
+  const breaks =
+    defender.deathGroundTurns === 0 && defender.morale - Math.round(moraleDrop) <= 0;
+
+  // Counter-attack if the defender survives, holds, and has the attacker within its range
+  const dist = manhattan(attacker.row, attacker.col, defender.row, defender.col);
+  const defRange = getUnitEffectiveAttackRange(state, defender);
+  let counterDamage = 0;
+  const survivors = defender.troops - estimatedDamage;
+  if (survivors > 0 && !breaks && dist <= defRange && defender.disorderedTurns === 0) {
+    const survivingFactor = strengthOfTroops(survivors);
+    const medShield = sideHasTech(state, attacker.side, 'medicine') ? 0.78 : 1.0;
+    // A Mountain Ambush plan strikes from cover: attackers take 20% less in return.
+    const ambushPlan = attacker.side === 'attacker' && tactic === 'ambush' ? 0.8 : 1.0;
+    // A well-led army answers harder; a well-led striker is braced for the answer.
+    const leadership = (1 + defAura) / (1 + atkAura);
+    counterDamage = Math.max(
+      0,
+      Math.min(
+        attacker.troops - 1,
+        Math.max(
+          minimumBlow(80, survivors),
+          Math.round(420 * survivingFactor * (defender.war / 80) * medShield * ambushPlan * leadership)
+        )
+      )
+    );
+  }
+  const counterMoraleDrop = moraleLossFromCasualties(state, counterDamage, attacker);
 
   // Striking a defender who holds a standing gate also batters the gate itself.
   const gateDamage =
@@ -1468,6 +1670,7 @@ function computeGateDamage(
   const principles: ArtOfWarPrincipleTag[] = [];
   let mult = 1.0 + (unit.war - 65) * 0.008 + (unit.command - 65) * 0.005;
   mult *= 0.72 + (unit.morale / 100) * 0.42;
+  mult += commandAura(state, unit.side);
   if (unit.intimidatedTurns > 0) mult *= 0.75;
 
   if (state.config.tactic === 'siege') {
@@ -1499,7 +1702,10 @@ function computeGateDamage(
   }
 
   const troopFactor = squadStrengthFactor(unit);
-  return { damage: Math.max(120, Math.round(920 * troopFactor * Math.max(0.45, mult))), principles };
+  return {
+    damage: Math.max(minimumBlow(120, unit.troops), Math.round(920 * troopFactor * Math.max(0.45, mult))),
+    principles,
+  };
 }
 
 /** Standing gates an attacking squad can batter right now (an occupied gate is struck through its defender). */
@@ -1845,8 +2051,9 @@ export function previewFireAttackHits(
     (wd.dr !== 0 && Math.sign(targetRow - caster.row) === wd.dr) ||
     (wd.dc !== 0 && Math.sign(targetCol - caster.col) === wd.dc);
   const windMult = upwindAligned ? 1.25 : 1.0;
-  // Wu's fire mastery makes the flames bite 20% harder; the size of the squad setting them matters too.
-  const fireMastery = (caster.faction === 'wu' ? 1.2 : 1.0) * squadStrengthFactor(caster);
+  // Wu's fire mastery makes the flames bite 20% harder; the size of the squad setting them matters
+  // too, as far as the frontage lets it bring its fire to bear on a stretch of wall.
+  const fireMastery = caster.faction === 'wu' ? 1.2 : 1.0;
 
   const hits: Array<{ unit: TacticalUnit; damage: number; onPrimary: boolean }> = [];
   for (const u of state.units) {
@@ -1854,7 +2061,7 @@ export function previewFireAttackHits(
     const onPrimary = u.row === targetRow && u.col === targetCol;
     const onSpread = spreads && u.row === dr && u.col === dc;
     if (!onPrimary && !onSpread) continue;
-    const baseDmg = onPrimary ? FIRE_ATTACK_DAMAGE : FIRE_SPREAD_DAMAGE;
+    const baseDmg = (onPrimary ? FIRE_ATTACK_DAMAGE : FIRE_SPREAD_DAMAGE) * strengthAgainst(state, caster, u);
     // Defenders behind stone take less from flames, by the same margin the walls protect them in melee.
     const stoneCover = 1 + rampartCoverAgainst(state, u, caster.side);
     const damage = Math.min(
@@ -2034,7 +2241,7 @@ export function moveTacticalUnit(
       state,
       movedUnit,
       ambDmg,
-      moraleLossFromCasualties(ambDmg, movedUnit, 8),
+      moraleLossFromCasualties(state, ambDmg, movedUnit, 8),
       ambusher.side
     );
     movedUnit = { ...movedUnit, hasActed: true }; // Ambush halts advance!
@@ -2063,12 +2270,12 @@ export function moveTacticalUnit(
   // Stepping directly into Blazing Fire burns immediately!
   const destTile = state.grid[toRow][toCol];
   if (!movedUnit.defeated && destTile.fireTurns > 0) {
-    const fireDmg = burnCasualties(movedUnit);
+    const fireDmg = burnCasualties(state, movedUnit);
     movedUnit = applyDamageToUnit(
       state,
       movedUnit,
       fireDmg,
-      moraleLossFromCasualties(fireDmg, movedUnit),
+      moraleLossFromCasualties(state, fireDmg, movedUnit),
       movedUnit.side === 'attacker' ? 'defender' : 'attacker'
     );
     nextUnits = nextUnits.map((u) => (u.id === movedUnit.id ? movedUnit : u));
@@ -2280,7 +2487,7 @@ export function executeArtOfWarStratagem(
         state,
         u,
         hit.damage,
-        moraleLossFromCasualties(hit.damage, u, hit.onPrimary ? 4 : 2),
+        moraleLossFromCasualties(state, hit.damage, u, hit.onPrimary ? 4 : 2),
         caster.side
       );
     });
@@ -2334,12 +2541,12 @@ export function executeArtOfWarStratagem(
       let pulled = { ...target, row: curR, col: curC, luredDefDebuffTurns: 2 };
       // If lured straight into Blazing Fire, burn immediately!
       if (nextGrid[curR][curC].fireTurns > 0) {
-        const burn = burnCasualties(pulled, 0.16);
+        const burn = burnCasualties(state, pulled, 0.16);
         pulled = applyDamageToUnit(
           state,
           pulled,
           burn,
-          moraleLossFromCasualties(burn, pulled, 4),
+          moraleLossFromCasualties(state, burn, pulled, 4),
           caster.side
         );
       }
@@ -2512,7 +2719,8 @@ export function executeHeroSignatureSkill(
 
   let totalDmg = 0;
   let hitCount = 0;
-  const strength = squadStrengthFactor(caster);
+  // The caster's numbers count as far as the frontage lets them against a squad holding the walls.
+  const strengthOn = (target: TacticalUnit) => strengthAgainst(state, caster, target);
   // Even a legendary blow lands softer on troops behind the city's works.
   const coverOf = (target: TacticalUnit) => 1 + rampartCoverAgainst(state, target, caster.side);
 
@@ -2533,10 +2741,10 @@ export function executeHeroSignatureSkill(
     nextUnits = nextUnits.map((u) => {
       if (u.defeated || u.side === caster.side) return u;
       if (!blastTiles.some((bt) => bt.row === u.row && bt.col === u.col)) return u;
-      const dmg = Math.min(u.troops, Math.round((1150 * (caster.intellect / 76) * strength) / coverOf(u)));
+      const dmg = Math.min(u.troops, Math.round((1150 * (caster.intellect / 76) * strengthOn(u)) / coverOf(u)));
       totalDmg += dmg;
       hitCount += 1;
-      return applyDamageToUnit(state, u, dmg, moraleLossFromCasualties(dmg, u, 6), caster.side);
+      return applyDamageToUnit(state, u, dmg, moraleLossFromCasualties(state, dmg, u, 6), caster.side);
     });
   } else if (sk.effect === 'morale_shatter' || sk.effect === 'charisma_charm') {
     // AoE Roar / Mandate Shockwave hitting enemies within range 2 of caster!
@@ -2545,12 +2753,12 @@ export function executeHeroSignatureSkill(
       if (manhattan(u.row, u.col, caster.row, caster.col) > 2) return u;
       const dmg = Math.min(
         u.troops,
-        Math.round((880 * (Math.max(caster.war, caster.intellect) / 80) * strength) / coverOf(u))
+        Math.round((880 * (Math.max(caster.war, caster.intellect) / 80) * strengthOn(u)) / coverOf(u))
       );
       totalDmg += dmg;
       hitCount += 1;
       // A morale-shattering roar is the one physical blow that also carries a heavy flat shock.
-      const damaged = applyDamageToUnit(state, u, dmg, moraleLossFromCasualties(dmg, u, 12), caster.side);
+      const damaged = applyDamageToUnit(state, u, dmg, moraleLossFromCasualties(state, dmg, u, 12), caster.side);
       return { ...damaged, disorderedTurns: Math.max(1, damaged.disorderedTurns) };
     });
   } else if (sk.effect === 'casualty_shield' || sk.effect === 'mandate_rally') {
@@ -2575,7 +2783,7 @@ export function executeHeroSignatureSkill(
       if (!isMain && !isCleave) return u;
       const dmg = Math.min(
         u.troops,
-        Math.round(((isMain ? 1550 : 750) * (caster.war / 82) * strength) / coverOf(u))
+        Math.round(((isMain ? 1550 : 750) * (caster.war / 82) * strengthOn(u)) / coverOf(u))
       );
       totalDmg += dmg;
       hitCount += 1;
@@ -2583,7 +2791,7 @@ export function executeHeroSignatureSkill(
         state,
         u,
         dmg,
-        moraleLossFromCasualties(dmg, u, isMain ? 6 : 2),
+        moraleLossFromCasualties(state, dmg, u, isMain ? 6 : 2),
         caster.side
       );
     });
@@ -2663,7 +2871,7 @@ export function executeGunpowderBomb(
     if (!area.some((p) => p.row === u.row && p.col === u.col)) return u;
     const dmg = Math.min(u.troops, 1180);
     totalDmg += dmg;
-    return applyDamageToUnit(state, u, dmg, moraleLossFromCasualties(dmg, u, 6), caster.side);
+    return applyDamageToUnit(state, u, dmg, moraleLossFromCasualties(state, dmg, u, 6), caster.side);
   });
 
   const subtitle: LocalizedText = {
@@ -2855,12 +3063,12 @@ export function endTacticalSideTurn(
       const u = nextUnits[i];
       if (u.defeated) continue;
       if (nextGrid[u.row][u.col].fireTurns > 0) {
-        const burn = burnCasualties(u);
+        const burn = burnCasualties(state, u);
         nextUnits[i] = applyDamageToUnit(
           state,
           u,
           burn,
-          moraleLossFromCasualties(burn, u),
+          moraleLossFromCasualties(state, burn, u),
           u.side === 'attacker' ? 'defender' : 'attacker'
         );
         nextLogs = appendLog({ ...state, logs: nextLogs }, 'system', {

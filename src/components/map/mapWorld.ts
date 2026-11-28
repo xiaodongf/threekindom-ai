@@ -8,6 +8,7 @@ import {
 } from '../../game/mapGeo.js';
 import type { City } from '../../game/types.js';
 import type { DisposeBag } from '../duel/duelGeometry3D.js';
+import { CITY_MODEL_SCALE_NEAR, cityModelHalf, cityTerraceHalf } from './cityFootprint.js';
 
 /** World size of the campaign sheet. Map coordinates (1000 x 660) are scaled onto it. */
 export const WORLD_W = 100;
@@ -44,6 +45,8 @@ export interface MapWorld {
   texH: number;
   /** City order used by the province texture and the shader's city table. */
   cityIds: string[];
+  /** In `cityIds` order: the ground each city stands on. */
+  cityGround: CityGround[];
   /** Index of the city whose ground a map coordinate falls on. */
   cityIndexAt(mapX: number, mapY: number): number;
   /** World height of the terrain at a map coordinate (before any paper-mode flattening). */
@@ -105,6 +108,82 @@ function boxBlur(src: Float32Array, w: number, h: number, radius: number, passes
     }
   }
   return a;
+}
+
+export interface CityGround {
+  /** From the city's centre to the outer face of its walls when drawn up close, in map units. */
+  wallHalf: number;
+  /** A river crosses the city's ground: the water is led round the walls as a moat. */
+  moat: boolean;
+}
+
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Distance that grows like a rounded square, matching a walled city's square footprint. */
+const squarish = (dx: number, dy: number) => Math.sqrt(Math.sqrt(dx ** 4 + dy ** 4));
+
+/**
+ * Cuts a level terrace under every city, at the average height of the ground it covers, and
+ * eases it back into the land around: on a hillside the city sits in a cut, so no ridge runs
+ * through its walls. Writes into `worldY` and `metres` (altitude also drives the ground colour).
+ */
+function levelCityTerraces(
+  cities: City[],
+  worldY: Float32Array,
+  metres: Float32Array,
+  landSoft: Float32Array,
+  water: Uint8ClampedArray,
+  texW: number,
+  texH: number
+): CityGround[] {
+  const mapPerWorld = MAP_WIDTH / WORLD_W;
+  const toMapX = MAP_WIDTH / texW;
+  const toMapY = MAP_HEIGHT / texH;
+  return cities.map((city) => {
+    const wallHalf = cityModelHalf(city) * CITY_MODEL_SCALE_NEAR * mapPerWorld;
+    const inner = cityTerraceHalf(city) * mapPerWorld;
+    const outer = inner + 18;
+    const i0 = Math.max(0, Math.floor((city.x - outer * 1.2) / toMapX));
+    const i1 = Math.min(texW - 1, Math.ceil((city.x + outer * 1.2) / toMapX));
+    const j0 = Math.max(0, Math.floor((city.y - outer * 1.2) / toMapY));
+    const j1 = Math.min(texH - 1, Math.ceil((city.y + outer * 1.2) / toMapY));
+    const distAt = (i: number, j: number) =>
+      squarish((i + 0.5) * toMapX - city.x, (j + 0.5) * toMapY - city.y);
+
+    let sumY = 0;
+    let sumM = 0;
+    let count = 0;
+    let wet = 0;
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const o = j * texW + i;
+        const d = distAt(i, j);
+        if (d < inner && landSoft[o] > 0.5) {
+          sumY += worldY[o];
+          sumM += metres[o];
+          count++;
+        }
+        if (d < wallHalf * 1.1 && water[o] > 110) wet++;
+      }
+    }
+    if (count > 0) {
+      const padY = sumY / count;
+      const padM = sumM / count;
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const o = j * texW + i;
+          // Only land is levelled; the sea beside a port keeps its own surface
+          const w = (1 - smoothstep(inner, outer, distAt(i, j))) * landSoft[o];
+          worldY[o] += (padY - worldY[o]) * w;
+          metres[o] += (padM - metres[o]) * w;
+        }
+      }
+    }
+    return { wallHalf, moat: wet >= 3 };
+  });
 }
 
 /**
@@ -208,13 +287,12 @@ export async function buildMapWorld(cities: City[], bag: DisposeBag): Promise<Ma
   // Real terrain at this scale is noise; a light blur keeps ranges and basins, drops the speckle.
   const metres = boxBlur(metresRaw, texW, texH, 1, 2);
   const worldY = new Float32Array(texW * texH);
+  for (let i = 0; i < worldY.length; i++) worldY[i] = landSoft[i] * (0.1 + reliefOf(metres[i]));
+  const cityGround = levelCityTerraces(cities, worldY, metres, landSoft, water, texW, texH);
   const heightData = new Uint16Array(texW * texH * 2);
   for (let i = 0; i < worldY.length; i++) {
-    const l = landSoft[i];
-    const y = l * (0.1 + reliefOf(metres[i]));
-    worldY[i] = y;
-    heightData[i * 2] = THREE.DataUtils.toHalfFloat(y);
-    heightData[i * 2 + 1] = THREE.DataUtils.toHalfFloat((metres[i] * l) / HEIGHT_MAX_M);
+    heightData[i * 2] = THREE.DataUtils.toHalfFloat(worldY[i]);
+    heightData[i * 2 + 1] = THREE.DataUtils.toHalfFloat((metres[i] * landSoft[i]) / HEIGHT_MAX_M);
   }
   const heightTex = bag.add(
     new THREE.DataTexture(heightData, texW, texH, THREE.RGFormat, THREE.HalfFloatType)
@@ -302,6 +380,7 @@ export async function buildMapWorld(cities: City[], bag: DisposeBag): Promise<Ma
     texW,
     texH,
     cityIds,
+    cityGround,
     cityIndexAt: (x, y) => {
       const i = Math.max(0, Math.min(pw - 1, Math.floor((x / MAP_WIDTH) * pw)));
       const j = Math.max(0, Math.min(ph - 1, Math.floor((y / MAP_HEIGHT) * ph)));

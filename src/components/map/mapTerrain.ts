@@ -9,6 +9,17 @@ import { WORLD_H, WORLD_W, type MapWorld } from './mapWorld.js';
 /** How much relief survives when the map is shown as a paper sheet. */
 export const PAPER_RELIEF = 0.16;
 
+/** Most rings the ground can show at once: the chosen city and every city in reach. */
+const MAX_RINGS = 24;
+
+/** A ring brushed round a city. Map coordinates; radius in world units. */
+export interface CityRing {
+  x: number;
+  y: number;
+  radius: number;
+  target: boolean;
+}
+
 /** Realm colours as mineral pigments, shared with the other 3D scenes. */
 export { FACTION_PIGMENT };
 /** The shader knows each realm by this number; index 0 is unclaimed ground. */
@@ -44,8 +55,12 @@ uniform float uPaper;
 uniform float uRealms;
 uniform float uSelected;
 // One column per city. Row 0: map x, map y, owner, previous owner. Row 1: time the owner
-// changed, province index. A table instead of uniform arrays, so the map can hold any number.
+// changed, province index, half the city's walled square (map units), 1 when a river is led
+// round it as a moat. A table instead of uniform arrays, so the map can hold any number.
 uniform sampler2D uCities;
+// Rings brushed round cities: map x, map y, radius (map units), 1 chosen / 2 a target
+uniform vec4 uRing[${MAX_RINGS}];
+uniform int uRingCount;
 // 0 = looking at cities, 1 = pulled back to the provinces
 uniform float uLevel;
 uniform float uMyth;
@@ -105,16 +120,33 @@ void main() {
 
   vec4 mask = texture2D(uMask, uv);
   vec2 lk = texture2D(uLake, uv).rg;
+  float grain = fbm(uv * vec2(260.0, 172.0));
+  float mottle = fbm(uv * vec2(34.0, 22.0));
+
+  // The ground a city stands on. Its square of walls keeps rivers and roads out; a river that
+  // crosses it is led round the walls as a moat; worn earth spreads a little way beyond.
+  int home = int(texture2D(uProvince, uv).r * 255.0 + 0.5);
+  vec4 homeA = texelFetch(uCities, ivec2(home, 0), 0);
+  vec4 homeB = texelFetch(uCities, ivec2(home, 1), 0);
+  vec2 homeOff = abs(mapXY - homeA.xy);
+  vec2 homeOff2 = homeOff * homeOff;
+  float homeD = sqrt(sqrt(dot(homeOff2, homeOff2)));
+  float wallHalf = homeB.z;
+  float cityNear = (1.0 - uLevel * 0.85) * step(0.01, wallHalf);
+  float underWalls = (1.0 - smoothstep(wallHalf * 0.96, wallHalf * 1.05, homeD)) * cityNear;
+  float moat = (1.0 - smoothstep(0.6, 1.2, abs(homeD - wallHalf - 2.6))) * homeB.w * cityNear;
+  float riverMask = max(mask.b * (1.0 - underWalls), moat * 0.72);
+
   float land = smoothstep(0.4, 0.6, mask.r);
   float coastField = mask.g;
-  float water = smoothstep(0.22, 0.62, mask.b) * land;
+  float water = smoothstep(0.22, 0.62, riverMask) * land;
   float lake = smoothstep(0.34, 0.66, lk.r) * land;
   float lakeShelf = lk.g * land;
   float lakeShore = (1.0 - smoothstep(0.0, 0.11, abs(lk.r - 0.46))) * land;
-  float road = mask.a * land;
-
-  float grain = fbm(uv * vec2(260.0, 172.0));
-  float mottle = fbm(uv * vec2(34.0, 22.0));
+  float road = mask.a * land * (1.0 - underWalls);
+  float apronEdge = wallHalf * 1.5 + 3.0 + (mottle - 0.5) * 10.0;
+  float apron = (1.0 - smoothstep(wallHalf * 1.04, apronEdge, homeD)) * cityNear
+    * (1.0 - water) * (1.0 - lake) * land;
 
   // Late-afternoon light from the north-west, as on a hand-shaded relief map
   vec3 L = normalize(vec3(-0.58, 0.6, -0.55));
@@ -140,14 +172,17 @@ void main() {
 
   // Rivers: pale shallows at the banks, a darker channel down the middle, and ripples that
   // travel in from the banks so the water is never a flat band
-  float riverDeep = smoothstep(0.5, 0.95, mask.b);
+  float riverDeep = smoothstep(0.5, 0.95, riverMask);
   vec3 riverCol = mix(vec3(0.56, 0.75, 0.72), vec3(0.30, 0.52, 0.55), riverDeep);
-  float riverRipple = sin(mask.b * 34.0 - uTime * 0.8 + mottle * 5.0 + grain * 2.0);
+  float riverRipple = sin(riverMask * 34.0 - uTime * 0.8 + mottle * 5.0 + grain * 2.0);
   riverCol += smoothstep(0.82, 1.0, riverRipple) * 0.06 * (1.0 - uPaper);
-  float riverBank = (1.0 - smoothstep(0.0, 0.09, abs(mask.b - 0.45))) * 0.16;
+  float riverBank = (1.0 - smoothstep(0.0, 0.09, abs(riverMask - 0.45))) * 0.16;
   riverCol += riverBank;
+  // Trodden earth round the walls, darker where it is wet or most worn
+  vec3 trodden = vec3(0.55, 0.47, 0.34) * (0.84 + grain * 0.24) * (0.9 + 0.2 * mottle) * shade;
+  ground = mix(ground, trodden, apron * 0.62);
   ground = mix(ground, riverCol * (0.8 + 0.2 * shade), water * 0.92);
-  ground = mix(ground, ground * 0.62, smoothstep(0.1, 0.3, mask.b) * (1.0 - water) * land * 0.5);
+  ground = mix(ground, ground * 0.62, smoothstep(0.1, 0.3, riverMask) * (1.0 - water) * land * 0.5);
   float lakeRipple = sin((0.82 - lk.g) * 62.0 - uTime * 0.55 + mottle * 3.8);
   vec3 lakeWater = mix(vec3(0.42, 0.64, 0.62), vec3(0.22, 0.44, 0.47), clamp(lakeShelf * 1.15, 0.0, 1.0));
   lakeWater += smoothstep(0.88, 1.0, lakeRipple) * 0.055;
@@ -182,6 +217,7 @@ void main() {
   inkLand = mix(inkLand, inkLake, lake * 0.92);
   inkLand = mix(inkLand, vec3(0.13, 0.12, 0.11), lakeShore * 0.48);
   inkLand = mix(inkLand, vec3(0.42, 0.30, 0.20), road * 0.45 * (1.0 - lake));
+  inkLand = mix(inkLand, vec3(0.74, 0.64, 0.48), apron * 0.3);
   vec3 inkSea = mix(vec3(0.66, 0.72, 0.69), vec3(0.80, 0.80, 0.72), shelf) * (0.96 + grain * 0.07);
   inkSea -= smoothstep(0.88, 1.0, ripple) * shelf * 0.1;
   vec3 paperCol = mix(inkSea, inkLand, land);
@@ -275,6 +311,26 @@ void main() {
     col = mix(col, g, uMyth);
   }
 
+  // A ring brushed on the ground round the chosen city and round each city that can be struck.
+  // It lies on the land, so hills and walls cover it as they would paint.
+  for (int i = 0; i < ${MAX_RINGS}; i++) {
+    if (i >= uRingCount) break;
+    vec4 ring = uRing[i];
+    vec2 off = mapXY - ring.xy;
+    float d = length(off);
+    vec2 dir = off / max(d, 0.001);
+    float target = step(1.5, ring.w);
+    float width = max(1.2, ring.z * 0.08) * (0.65 + 0.7 * vnoise(dir * 2.6 + ring.xy * 0.13));
+    float stroke = 1.0 - smoothstep(width * 0.5 - 0.4, width * 0.5 + 0.4, abs(d - ring.z));
+    // The brush runs dry here and there along the stroke
+    stroke *= 0.5 + 0.5 * smoothstep(0.22, 0.62, vnoise(dir * 9.0 + vec2(d * 0.35, ring.x)));
+    float halo = exp(-abs(d - ring.z) / (1.6 + ring.z * 0.1));
+    float pulse = mix(0.86 + 0.14 * sin(uTime * 3.4), 0.68 + 0.32 * sin(uTime * 6.0), target);
+    vec3 ink = mix(vec3(0.98, 0.80, 0.42), vec3(0.93, 0.33, 0.22), target);
+    col += ink * halo * 0.2 * pulse;
+    col = mix(col, ink, clamp(stroke, 0.0, 1.0) * 0.92 * pulse);
+  }
+
   // The sheet darkens a little toward its edge, like a mounted painting
   float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
   col *= mix(0.7, 1.0, smoothstep(0.0, 0.035, edge));
@@ -288,6 +344,8 @@ export interface MapTerrain {
   material: THREE.ShaderMaterial;
   /** Applies current ownership; a changed owner starts the ink-soak from that city. */
   setOwners(owners: FactionId[], time: number, animate: boolean): void;
+  /** The rings to brush this frame, the chosen city first; any past MAX_RINGS are dropped. */
+  setRings(rings: CityRing[]): void;
 }
 
 /**
@@ -315,6 +373,9 @@ export function buildMapTerrain(
     table[i * 4 + 1] = cities[i].y;
     table[(count + i) * 4] = -1000;
     table[(count + i) * 4 + 1] = cities[i].provinceIndex;
+    const ground = world.cityGround[i];
+    table[(count + i) * 4 + 2] = ground?.wallHalf ?? 0;
+    table[(count + i) * 4 + 3] = ground?.moat ? 1 : 0;
   }
   const cityTex = bag.add(
     new THREE.DataTexture(table, count, 2, THREE.RGBAFormat, THREE.FloatType)
@@ -339,6 +400,8 @@ export function buildMapTerrain(
         uRealms: { value: 1 },
         uSelected: { value: -1 },
         uCities: { value: cityTex },
+        uRing: { value: Array.from({ length: MAX_RINGS }, () => new THREE.Vector4()) },
+        uRingCount: { value: 0 },
         uLevel: { value: 0 },
         uMyth: { value: isMythLook() ? 1 : 0 },
         uFocusProvince: { value: -1 },
@@ -370,5 +433,16 @@ export function buildMapTerrain(
     if (changed) cityTex.needsUpdate = true;
   };
 
-  return { mesh, material, setOwners };
+  const ringSlots = material.uniforms.uRing.value as THREE.Vector4[];
+  const mapPerWorld = MAP_WIDTH / WORLD_W;
+  const setRings = (rings: CityRing[]) => {
+    const n = Math.min(MAX_RINGS, rings.length);
+    for (let i = 0; i < n; i++) {
+      const r = rings[i];
+      ringSlots[i].set(r.x, r.y, r.radius * mapPerWorld, r.target ? 2 : 1);
+    }
+    material.uniforms.uRingCount.value = n;
+  };
+
+  return { mesh, material, setOwners, setRings };
 }

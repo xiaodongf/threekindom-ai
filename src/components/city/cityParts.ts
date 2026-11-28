@@ -191,6 +191,8 @@ export interface RoofOptions {
   ridge?: number;
   /** How far the corners of the eaves sweep up. */
   lift?: number;
+  /** Fewer facets, for roofs only ever seen small (the miniatures on the campaign map). */
+  coarse?: boolean;
 }
 
 /** Half the length of a roof's ridge, for the beam that caps it. */
@@ -205,8 +207,8 @@ export function ridgeHalfOf(w: number, d: number, ridge?: number): number {
 function roofGeometry(w: number, d: number, h: number, opts: RoofOptions = {}): THREE.BufferGeometry {
   const ridgeHalf = ridgeHalfOf(w, d, opts.ridge);
   const lift = opts.lift ?? 0.3;
-  const segs = 6;
-  const steps = 5;
+  const segs = opts.coarse ? 2 : 6;
+  const steps = opts.coarse ? 2 : 5;
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
