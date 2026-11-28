@@ -2,7 +2,8 @@
  * Battle sanity check: 104 assault cases, each auto-resolved many times, checked against what a
  * player would expect (more men win more, higher walls hold better, better generals win more...),
  * plus bookkeeping that must hold in every single battle (no men created, losses within what
- * marched, the War Room forecast close to what really happens).
+ * marched, the War Room forecast close to what really happens). Night raid, bombard and sow
+ * discord have their own formulas outside the tactical engine and are checked the same way.
  *
  *   npx tsx scripts/battle-sanity.ts [--seeds 60] [--out captures/battle-sanity.md]
  *
@@ -15,6 +16,9 @@ import {
   buildAssaultConfig,
   createNewGame,
   estimateBattlePreview,
+  performNightRaid,
+  performSabotageBombard,
+  performSowDiscord,
   type AttackOptions,
 } from '../src/game/engine.js';
 import {
@@ -399,6 +403,107 @@ for (const r of results) {
 }
 expect('every battle in every case kept its books', results.every((r) => r.errors.length === 0), `${results.filter((r) => r.errors.length).length} cases with errors`);
 
+// ------------------------------------------------------------------------------- special operations
+// Night raid, bombard and sow discord do not go through the tactical engine: each is its own
+// formula in engine.ts. They used to scale with the size of the *target* garrison and ignore the
+// men actually sent (a 1,354-rider raid killed 3,960 of 16,279), so they get the same treatment.
+type OpKind = 'raid' | 'bombard' | 'discord';
+interface OpCase { family: string; label: string; kind: OpKind; source: number; garrison: number; setup: Setup[] }
+interface OpResult { c: OpCase; sent: number; kills: number; lost: number; killPct: number; lostPct: number; errors: string[] }
+// Wei's Chencang against Shu's Hanzhong (mountain, walls 4), led by Zhang He, as in the reports.
+const opCases: OpCase[] = [];
+const addOp = (c: OpCase) => opCases.push(c);
+for (const g of [1000, 2000, 5000, 10000, 16279, 30000]) {
+  addOp({ family: 'O1 Raid: 5,400 in Chencang against a garrison of', label: g.toLocaleString('en-US'), kind: 'raid', source: 5400, garrison: g, setup: [] });
+}
+for (const s of [2600, 5400, 10000, 20000]) {
+  addOp({ family: 'O2 Raid: Chencang sends a bigger detachment against 16k', label: `${s.toLocaleString('en-US')} in Chencang`, kind: 'raid', source: s, garrison: 16000, setup: [] });
+}
+for (const w of [55, 75, 90, 100]) {
+  addOp({ family: 'O3 Raid: a better raider kills more (5,400 vs 16k)', label: `Zhang He at War ${w}`, kind: 'raid', source: 5400, garrison: 16000, setup: [patchGeneral('zhanghe', { war: w })] });
+}
+for (const d of [1, 3, 5]) {
+  addOp({ family: 'O4 Raid: walls shelter the garrison (5,400 vs 16k)', label: `walls ${d}`, kind: 'raid', source: 5400, garrison: 16000, setup: [patchCity('hanzhong', { defense: d })] });
+}
+for (const g of [1000, 2000, 5000, 16000, 30000]) {
+  addOp({ family: 'O5 Bombard: 8,000 in Chencang against a garrison of', label: g.toLocaleString('en-US'), kind: 'bombard', source: 8000, garrison: g, setup: [] });
+}
+for (const s of [2600, 8000, 20000]) {
+  addOp({ family: 'O6 Bombard with gunpowder: detachment size against 16k', label: `${s.toLocaleString('en-US')} in Chencang`, kind: 'bombard', source: s, garrison: 16000, setup: [(g) => { g.chrono = { ...g.chrono, unlockedTechs: [...g.chrono.unlockedTechs, 'gunpowder'] }; }] });
+}
+for (const g of [1000, 2000, 5000, 16000, 30000]) {
+  addOp({ family: 'O7 Sow discord against a garrison of', label: g.toLocaleString('en-US'), kind: 'discord', source: 8000, garrison: g, setup: [] });
+}
+
+function runOp(c: OpCase): OpResult {
+  const errors: string[] = [];
+  let kills = 0, lost = 0, sent = 0;
+  for (let i = 0; i < SEEDS; i++) {
+    const g = createNewGame('wei');
+    patchCity('chencang', { troops: c.source })(g);
+    patchCity('hanzhong', { troops: c.garrison })(g);
+    g.factions.wei = { ...g.factions.wei, gold: 99999 };
+    all(c.setup)(g);
+    const rng = rngOf(11 + i * 7919);
+    const after =
+      c.kind === 'raid' ? performNightRaid(g, 'wei', 'chencang', 'hanzhong', 'zhanghe', false, rng)
+      : c.kind === 'bombard' ? performSabotageBombard(g, 'wei', 'chencang', 'hanzhong', 'zhanghe', false, rng)
+      : performSowDiscord(g, 'wei', 'hanzhong', 'simayi', false, rng);
+    const op = after.lastOperation;
+    if (!op || after === g) { errors.push('the operation could not be ordered'); break; }
+    const detachment = op.detachmentTroops ?? 0;
+    if (c.kind !== 'discord') {
+      if (!detachment) errors.push(`seed ${i}: no detachment on the report, so the war scene has to invent one`);
+      if (detachment > c.source - 1500) errors.push(`seed ${i}: sent ${detachment} of ${c.source}, below the 1,500 the city keeps`);
+      if (op.friendlyTroopsLost > detachment) errors.push(`seed ${i}: lost ${op.friendlyTroopsLost} of a ${detachment}-man detachment`);
+      if (after.cities.chencang.troops !== c.source - op.friendlyTroopsLost) errors.push(`seed ${i}: Chencang's troops do not match the reported losses`);
+    }
+    const killCap = c.kind === 'raid' ? detachment * 1.1 : c.kind === 'bombard' ? detachment * 1.5 : c.garrison * 0.16;
+    if (op.enemyTroopsLost > killCap) errors.push(`seed ${i}: ${op.enemyTroopsLost} killed, more than ${Math.round(killCap)} (${c.kind === 'discord' ? '16% of the garrison' : `from ${detachment} men`})`);
+    if (after.cities.hanzhong.troops !== c.garrison - op.enemyTroopsLost) errors.push(`seed ${i}: Hanzhong's troops do not match the reported losses`);
+    if (after.cities.hanzhong.troops < Math.min(500, c.garrison)) errors.push(`seed ${i}: garrison pushed below 500`);
+    if (after.cities.hanzhong.owner !== g.cities.hanzhong.owner) errors.push(`seed ${i}: an operation took the city`);
+    kills += op.enemyTroopsLost; lost += op.friendlyTroopsLost; sent = detachment;
+  }
+  return {
+    c, sent,
+    kills: Math.round(kills / SEEDS), lost: Math.round(lost / SEEDS),
+    killPct: Math.round((kills / SEEDS / c.garrison) * 100),
+    lostPct: Math.round((lost / SEEDS / Math.max(1, sent)) * 100),
+    errors: [...new Set(errors)].slice(0, 4),
+  };
+}
+
+const opResults = opCases.map(runOp);
+const opFam = (prefix: string) => opResults.filter((r) => r.c.family.startsWith(prefix));
+const showOp = (rs: OpResult[], key: 'kills' | 'lost' | 'killPct') => rs.map((r) => `${r.c.label}: ${r[key].toLocaleString('en-US')}${key === 'killPct' ? '%' : ''}`).join(', ');
+const rising = (rs: OpResult[], key: 'kills' | 'lost', tol = 0.05) => rs.every((r, i) => i === 0 || r[key] >= rs[i - 1][key] * (1 - tol));
+{
+  const rs = opFam('O1');
+  const big = rs.filter((r) => r.c.garrison >= 10000).map((r) => r.kills);
+  expect('O1 a raid kills about the same from any big garrison: the detachment, not the target, sets the toll', Math.max(...big) <= Math.min(...big) * 1.15, showOp(rs, 'kills'));
+  expect('O1 a raid never kills more than 15% of the garrison', rs.every((r) => r.killPct <= 15), showOp(rs, 'killPct'));
+  expect('O1 raiders lose under a quarter of the detachment', rs.every((r) => r.lostPct < 25), rs.map((r) => `${r.c.label}: ${r.lostPct}%`).join(', '));
+  expect('O1 a raid on a big garrison kills at least twice what it loses', rs.filter((r) => r.c.garrison >= 5000).every((r) => r.kills >= r.lost * 2), rs.map((r) => `${r.c.label}: ${r.kills}/${r.lost}`).join(', '));
+  expect('O1 a raid never loses more than it kills, even against a tiny garrison', rs.every((r) => r.kills >= r.lost), rs.map((r) => `${r.c.label}: ${r.kills}/${r.lost}`).join(', '));
+}
+expect('O2 a bigger detachment kills more', rising(opFam('O2'), 'kills'), showOp(opFam('O2'), 'kills'));
+expect('O3 a better raider kills more', rising(opFam('O3'), 'kills'), showOp(opFam('O3'), 'kills'));
+expect('O4 higher walls shelter the garrison from raids', opFam('O4')[0].kills > opFam('O4')[2].kills, showOp(opFam('O4'), 'kills'));
+{
+  const rs = opFam('O5');
+  expect('O5 bombard crews lose under 40% of the detachment', rs.every((r) => r.lostPct < 40), rs.map((r) => `${r.c.label}: ${r.lost} of ${r.sent} (${r.lostPct}%)`).join(', '));
+  expect('O5 a bombard never burns more than 14% of any garrison without gunpowder', rs.every((r) => r.killPct <= 14), showOp(rs, 'killPct'));
+  expect('O5 a small garrison cannot sally harder than it burns', rs.every((r) => r.lost <= r.kills), rs.map((r) => `${r.c.label}: ${r.kills}/${r.lost}`).join(', '));
+}
+expect('O6 a bigger detachment never burns less', rising(opFam('O6'), 'kills'), showOp(opFam('O6'), 'kills'));
+{
+  const rs = opFam('O7');
+  expect('O7 desertions are a share of the garrison: small garrisons lose few, large ones more', rs.every((r) => r.killPct <= 16) && rising(rs, 'kills'), `${showOp(rs, 'kills')} (${rs.map((r) => `${r.killPct}%`).join(', ')})`);
+}
+for (const r of opResults) if (r.errors.length) expect(`${r.c.family} ${r.c.label} bookkeeping`, false, r.errors.join('; '));
+expect('every special operation kept its books', opResults.every((r) => r.errors.length === 0), `${opResults.filter((r) => r.errors.length).length} cases with errors`);
+
 // ------------------------------------------------------------------------------- report
 const failed = checks.filter((c) => !c.ok);
 const lines: string[] = [];
@@ -413,6 +518,16 @@ for (const [family, rs] of byFamily) {
   lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const r of rs) {
     lines.push(`| ${r.c.id} | ${r.c.label} | ${r.win}% | ${r.forecast}% | ${r.atkLoss.toLocaleString()} of ${r.sent.toLocaleString()} (${r.atkLossPct}%) | ${r.defLoss.toLocaleString()} of ${r.garrison.toLocaleString()} (${r.defLossPct}%) | ${r.rounds} | ${r.timeouts} | ${r.fledPct}% |`);
+  }
+  lines.push('');
+}
+lines.push(`## Special operations`, '', `Raid, bombard and sow discord, each run ${SEEDS} times: Wei's Chencang against Shu's Hanzhong.`, '');
+for (const fam of [...new Set(opResults.map((r) => r.c.family))]) {
+  lines.push(`### ${fam}`, '');
+  lines.push('| Case | Sent | Enemy lost | Of garrison | Own lost | Of sent |');
+  lines.push('| --- | --- | --- | --- | --- | --- |');
+  for (const r of opResults.filter((x) => x.c.family === fam)) {
+    lines.push(`| ${r.c.label} | ${r.sent ? r.sent.toLocaleString('en-US') : '—'} | ${r.kills.toLocaleString('en-US')} | ${r.killPct}% | ${r.lost.toLocaleString('en-US')} | ${r.sent ? `${r.lostPct}%` : '—'} |`);
   }
   lines.push('');
 }

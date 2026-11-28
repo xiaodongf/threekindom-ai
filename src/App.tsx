@@ -252,12 +252,14 @@ function buildOperationWarItem(
   const defHero = getCityGenerals(state, op.targetCityId)[0];
   const fromCityId = op.fromCityId || op.targetCityId;
 
+  // Older saved reports predate `detachmentTroops`; fall back to the engine's sizing rule.
   const startAtk =
-    op.type === 'raid'
+    op.detachmentTroops ??
+    (op.type === 'raid'
       ? Math.max(1200, Math.round(preFromTroops * 0.25))
       : op.type === 'bombard'
         ? Math.max(1500, Math.round(preFromTroops * 0.2))
-        : 600;
+        : 600);
   const startDef = Math.max(op.enemyTroopsLost, preTargetTroops);
 
   const succeeded =

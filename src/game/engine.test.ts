@@ -349,6 +349,25 @@ describe('Three Kingdoms AI — Time-Traveler & Hero-Centric Engine', () => {
     expect(afterRaid.cities.xiangyang.troops).toBeLessThan(preTargetTroops);
     expect(afterRaid.lastOperation?.type).toBe('raid');
 
+    // Raid casualties scale with the detachment, not the target garrison: a ~1,350-rider
+    // party must not cut down thousands from a 16k garrison or lose ~half its own men.
+    const bigGarrison = {
+      ...shuState,
+      cities: {
+        ...shuState.cities,
+        jiangling: { ...shuState.cities.jiangling, troops: 5400 },
+        xiangyang: { ...shuState.cities.xiangyang, troops: 16279 },
+      },
+    };
+    for (const roll of [0, 0.5, 0.999]) {
+      const op = performNightRaid(bigGarrison, 'shu', 'jiangling', 'xiangyang', 'guanyu', false, () => roll)
+        .lastOperation!;
+      expect(op.detachmentTroops).toBe(1350);
+      expect(op.enemyTroopsLost).toBeLessThanOrEqual(op.detachmentTroops! * 1.1);
+      expect(op.friendlyTroopsLost).toBeLessThan(op.detachmentTroops! * 0.25);
+      expect(op.enemyTroopsLost).toBeGreaterThan(op.friendlyTroopsLost * 2);
+    }
+
     // 3. Fire / Gunpowder Bombardment (destroys -2 walls with gunpowder!)
     let bombState: typeof shuState = {
       ...shuState,

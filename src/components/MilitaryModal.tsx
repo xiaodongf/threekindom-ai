@@ -550,8 +550,8 @@ export function MilitaryModal({
                     </div>
                     <div>
                       {lang === 'zh'
-                        ? `削减 15%–28% 守军并劫粮饷${hasStirrups ? '（马镫+6%杀伤）' : ''}`
-                        : `Cuts 15–28% garrison + plunders Gold/Food${hasStirrups ? ' (Stirrups boost!)' : ''}`}
+                        ? `抽调约四分之一兵力为轻骑偏师，斩敌随武力约为偏师的 0.4–1 倍（至多守军 15%），并劫粮饷${hasStirrups ? '（马镫增杀伤）' : ''}`
+                        : `Sends ~1/4 of the garrison as light riders; kills scale with WAR at ~0.4–1× the detachment (max 15% of garrison) + plunders Gold/Food${hasStirrups ? ' (Stirrups boost!)' : ''}`}
                     </div>
                   </>
                 )}

@@ -378,6 +378,8 @@ export interface OperationReport {
   targetCityId: string;
   fromCityId?: string;
   heroId?: string;
+  /** Men actually sent in (night raid riders, bombard crews); casualties are drawn from these. */
+  detachmentTroops?: number;
   enemyTroopsLost: number;
   friendlyTroopsLost: number;
   goldPlundered: number;

@@ -2605,6 +2605,14 @@ export function applyTacticalBattleOutcome(
 
 // ==================== SPECIAL MILITARY OPERATIONS (NIGHT RAID, BOMBARD, SOW DISCORD) ====================
 
+/**
+ * How hard a garrison can hit back at a raiding or bombarding detachment: full strength once it
+ * has four times the detachment's men, down to 30% for a garrison far smaller than the raiders.
+ */
+function opResistance(garrison: number, detachment: number): number {
+  return clamp(garrison / Math.max(1, detachment * 4), 0.3, 1);
+}
+
 export function performNightRaid(
   state: GameState,
   attackerFaction: PlayableFactionId,
@@ -2628,17 +2636,40 @@ export function performNightRaid(
       ? state.generals[heroId]
       : undefined) || getBestGeneralInCity(state, fromCityId, attackerFaction);
 
+  // A night raid is a light detachment, not the whole army: casualties scale with
+  // how many riders actually go in, not with the size of the garrison they hit.
+  const detachmentTroops = Math.min(
+    fromCity.troops - 1500,
+    clamp(Math.round(fromCity.troops * 0.25), 1200, 4000)
+  );
   const warStat = hero ? hero.war : 75;
-  const stirrupBonus = factionHasTech(state, attackerFaction, 'stirrups') ? 0.06 : 0;
-  const killRatio = clamp(0.15 + ((warStat - 60) / 400) + stirrupBonus + (rng() * 0.04), 0.14, 0.29);
+  const stirrupBonus = factionHasTech(state, attackerFaction, 'stirrups') ? 0.12 : 0;
+  // The defenders shelter like they do under bombardment: rough ground and high walls keep the
+  // camps tight, and a shrewd commander posts pickets and lays ambushes for raiders.
+  const defenders = getCityGenerals(state, toCityId).filter((g) => g.status === 'active');
+  const defInt = defenders.length ? Math.max(...defenders.map((g) => g.intellect)) : 65;
+  const defWar = defenders.length ? Math.max(...defenders.map((g) => g.war)) : 70;
+  const terrainShelter =
+    toCity.terrain === 'fortress' ? 0.82 : toCity.terrain === 'mountain' ? 0.88 : 1.0;
+  const wallShelter = clamp(1 - (toCity.defense - 1) * 0.05, 0.8, 1.0);
+  const vigilance = clamp(1 - (defInt - 65) / 200, 0.85, 1.1);
+  const killsPerRaider =
+    clamp(0.45 + (warStat - 60) / 150 + stirrupBonus + rng() * 0.2, 0.35, 1.1) *
+    terrainShelter *
+    wallShelter *
+    vigilance;
   const bastionMitigation = cityRaidBombardLossFactor(toCity);
   const enemyLost = Math.min(
     Math.max(0, toCity.troops - 500),
-    Math.round(toCity.troops * killRatio * bastionMitigation)
+    Math.round(Math.min(detachmentTroops * killsPerRaider, toCity.troops * 0.15) * bastionMitigation)
   );
-  const friendlyLost = Math.min(
-    Math.max(0, fromCity.troops - 1500),
-    Math.round(320 + rng() * 340 * (factionHasTech(state, attackerFaction, 'medicine') ? 0.75 : 1))
+  const garrisonAlertness = clamp(1 + (defWar - 70) / 150, 0.85, 1.2);
+  const friendlyLost = Math.round(
+    detachmentTroops *
+      (0.1 + rng() * 0.08) *
+      garrisonAlertness *
+      opResistance(toCity.troops, detachmentTroops) *
+      (factionHasTech(state, attackerFaction, 'medicine') ? 0.75 : 1)
   );
   const goldPlundered = Math.round(180 + (warStat - 50) * 2.1 + rng() * 50);
   const foodPlundered = Math.round(140 + (warStat - 50) * 1.8 + rng() * 40);
@@ -2690,8 +2721,8 @@ export function performNightRaid(
 
   const atkName = state.factions[attackerFaction].shortName;
   const narrative: LocalizedText = {
-    en: `Night Raid! ${hero ? `${hero.name.en} led ` : ''}${atkName.en} raiders into ${toCity.name.en}, cutting down ${enemyLost.toLocaleString()} defenders and plundering +${goldPlundered} Gold & +${foodPlundered} Food (${friendlyLost} lost).`,
-    zh: `夜袭劫营！${hero ? `${hero.name.zh}率` : ''}${atkName.zh}轻骑突袭${toCity.name.zh}，斩杀守军 ${enemyLost.toLocaleString()} 人，劫获粮饷 +${goldPlundered} 金 / +${foodPlundered} 粮（我损 ${friendlyLost}）。`,
+    en: `Night Raid! ${hero ? `${hero.name.en} led ` : ''}${detachmentTroops.toLocaleString()} ${atkName.en} light riders into ${toCity.name.en}, cutting down ${enemyLost.toLocaleString()} defenders and plundering +${goldPlundered} Gold & +${foodPlundered} Food (${friendlyLost.toLocaleString()} raiders lost).`,
+    zh: `夜袭劫营！${hero ? `${hero.name.zh}率` : ''}${atkName.zh}轻骑 ${detachmentTroops.toLocaleString()} 突袭${toCity.name.zh}，斩杀守军 ${enemyLost.toLocaleString()} 人，劫获粮饷 +${goldPlundered} 金 / +${foodPlundered} 粮（来袭折损 ${friendlyLost.toLocaleString()} 人）。`,
   };
 
   const opReport: OperationReport = {
@@ -2702,6 +2733,7 @@ export function performNightRaid(
     targetCityId: toCityId,
     fromCityId,
     heroId: hero?.id,
+    detachmentTroops,
     enemyTroopsLost: enemyLost,
     friendlyTroopsLost: friendlyLost,
     goldPlundered,
@@ -2783,21 +2815,33 @@ export function performSabotageBombard(
       terrainShelter *
       wallShelter
   );
-  const maxShareBurn = Math.max(450, Math.round(toCity.troops * (hasGunpowder ? 0.24 : 0.14)));
+  // The crews and escort who haul the engines up and fire them; their losses come out of them.
+  const detachmentTroops = Math.min(
+    fromCity.troops - 1500,
+    clamp(Math.round(fromCity.troops * 0.2), 1500, 3000)
+  );
+  const maxShareBurn = Math.round(toCity.troops * (hasGunpowder ? 0.24 : 0.14));
+  // Fire spreads beyond what the crews could cut down themselves, but not without limit.
+  const maxCrewBurn = detachmentTroops * (hasGunpowder ? 1.5 : 1.0);
   const burnedTroops = Math.min(
     Math.max(0, toCity.troops - 500),
-    Math.round(Math.min(rawBurn, maxShareBurn) * bastionMitigation)
+    Math.round(Math.min(rawBurn, maxShareBurn, maxCrewBurn) * bastionMitigation)
   );
 
   const medicineFactor = factionHasTech(state, attackerFaction, 'medicine') ? 0.75 : 1.0;
   const gunpowderRangeFactor = hasGunpowder ? 0.7 : 1.0;
-  const friendlyLost = Math.min(
-    Math.max(0, fromCity.troops - 1500),
-    Math.round(
-      (190 + defWar * 1.8 + toCity.defense * 28 + rng() * 140) *
-        medicineFactor *
-        gunpowderRangeFactor
-    )
+  // Same weights as before, now read as a share of a standard 2,000-man crew.
+  const sallyShare = clamp(
+    (190 + defWar * 1.8 + toCity.defense * 28 + rng() * 140) / 2000,
+    0.12,
+    0.4
+  );
+  const friendlyLost = Math.round(
+    detachmentTroops *
+      sallyShare *
+      opResistance(toCity.troops, detachmentTroops) *
+      medicineFactor *
+      gunpowderRangeFactor
   );
 
   const updatedCities = {
@@ -2856,6 +2900,7 @@ export function performSabotageBombard(
     targetCityId: toCityId,
     fromCityId,
     heroId: hero?.id,
+    detachmentTroops,
     enemyTroopsLost: burnedTroops,
     friendlyTroopsLost: friendlyLost,
     goldPlundered: 0,
@@ -2925,9 +2970,13 @@ export function performSowDiscord(
   const skillPower = hero ? (hero.charisma + hero.intellect) / 2 : 75;
   const hasPrinting = factionHasTech(state, attackerFaction, 'printing');
   const loyaltyDrop = Math.round((13 + (skillPower - 60) * 0.25) * (hasPrinting ? 1.35 : 1.0));
+  // Rumour turns a share of the garrison, so a small garrison loses a few hundred, not most of
+  // its men. About 1,550 of a 16k garrison at skill 90, as the old flat count gave.
+  const desertionShare =
+    clamp(0.04 + (skillPower - 60) * 0.0015 + rng() * 0.03, 0.03, 0.12) * (hasPrinting ? 1.3 : 1.0);
   const deserters = Math.min(
     Math.max(0, toCity.troops - 500),
-    Math.round((620 + skillPower * 7.5 + rng() * 250) * (hasPrinting ? 1.3 : 1.0))
+    Math.round(toCity.troops * desertionShare)
   );
 
   const updatedCities = {
@@ -2981,8 +3030,8 @@ export function performSowDiscord(
   const fromCityId = adjacentOwned[0]?.id || capital?.id || toCityId;
 
   const narrative: LocalizedText = {
-    en: `${hasPrinting ? 'Printing-Press Propaganda' : 'Espionage & Sow Discord'} in ${toCity.name.en}! ${hero ? `${hero.name.en} ` : ''}incited ${deserters.toLocaleString()} desertions & -${loyaltyDrop} enemy hero loyalty.${defHero ? ` ${defHero.name.en} DEFECTED to your banner!` : ''}`,
-    zh: `${hasPrinting ? '活字传单攻心' : '离间策反'}！${hero ? `${hero.name.zh}暗施反间，` : ''}${toCity.name.zh} ${deserters.toLocaleString()} 士卒哗变溃散，守将忠诚 -${loyaltyDrop}！${defHero ? `守将${defHero.name.zh}竟临阵倒戈归顺我军！` : ''}`,
+    en: `${hasPrinting ? 'Printing-Press Propaganda' : 'Espionage & Sow Discord'} in ${toCity.name.en}! ${hero ? `${hero.name.en} ` : ''}incited ${deserters.toLocaleString()} desertions & -${loyaltyDrop} enemy hero loyalty.${defHero ? ` ${defHero.name.en} DEFECTED to ${faction.shortName.en}!` : ''}`,
+    zh: `${hasPrinting ? '活字传单攻心' : '离间策反'}！${hero ? `${hero.name.zh}暗施反间，` : ''}${toCity.name.zh} ${deserters.toLocaleString()} 士卒哗变溃散，守将忠诚 -${loyaltyDrop}！${defHero ? `守将${defHero.name.zh}竟临阵倒戈归顺${faction.shortName.zh}！` : ''}`,
   };
 
   const opReport: OperationReport = {
