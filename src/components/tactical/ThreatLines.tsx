@@ -17,7 +17,7 @@ export function ThreatLines({ lines }: { lines: ThreatLine[] }) {
   return (
     <svg
       viewBox="0 0 8 8"
-      className="pointer-events-none absolute inset-0 w-full h-full z-20"
+      className="tactical-threats pointer-events-none absolute inset-0 w-full h-full z-20"
       aria-hidden
     >
       <defs>

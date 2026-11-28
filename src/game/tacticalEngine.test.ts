@@ -27,7 +27,7 @@ import {
   previewAttack,
   resolveTacticalBattleByAI,
 } from './tacticalEngine.js';
-import type { TacticalBattleState, TacticalUnit } from './tacticalTypes.js';
+import type { GridCoord, TacticalBattleState, TacticalUnit } from './tacticalTypes.js';
 import type { GameState } from './types.js';
 
 /** Shu marches from Jiangling on Wei's Xiangyang (river map, walls Lv.4, no general inside). */
@@ -66,6 +66,23 @@ function place(
 }
 
 describe('8x8 Direct Tactical Grid Battle Engine — The Art of War Edition', () => {
+  it('previews the same route a Wu squad can actually sail across the Jiangling board', () => {
+    const battle = xiangyangBattle(createNewGame('wu'), 6000, {
+      fromCityId: 'jiangxia', toCityId: 'jiangling', attackerFaction: 'wu',
+      defenderFaction: 'shu', attackerGeneralId: 'chengpu', isRiverStrike: true,
+    });
+    const lead = battle.units.find((unit) => unit.id === 'atk-lead')!;
+    const parents = new Map<string, GridCoord>();
+    const destinations = getReachableTiles(battle, lead, parents);
+    expect(destinations).toEqual(getReachableTiles(battle, lead));
+    expect(destinations).toContainEqual({ row: 3, col: 4 });
+    expect(parents.get('3,4')).toEqual({ row: 3, col: 3 });
+    expect(parents.get('3,3')).toEqual({ row: 3, col: 2 });
+    expect(parents.get('3,2')).toEqual({ row: lead.row, col: lead.col });
+    expect(moveTacticalUnit(battle, lead.id, 3, 4).units.find((u) => u.id === lead.id))
+      .toMatchObject({ row: 3, col: 4, hasMoved: true });
+  });
+
   it('generates city-matched 8x8 maps with water/bridges/fords near rivers & lakes, forests, walls, gates, and citadel', () => {
     const riverMap = generateCityTacticalGrid('xiangyang', 'river', 3);
     expect(riverMap.hasWaterFeature).toBe(true);

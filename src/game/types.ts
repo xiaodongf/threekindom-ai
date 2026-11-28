@@ -407,6 +407,8 @@ export interface MultiplayerWorldMeta {
 }
 
 export interface GameState {
+  /** Stable across save slots and seasons, including after the chronicle rolls over. */
+  campaignId?: string;
   turn: number;
   year: number;
   season: Season;

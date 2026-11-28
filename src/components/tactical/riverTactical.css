@@ -1,0 +1,176 @@
+/* The painted field uses the live battlefield's projection. Coordinates and squads stay in
+   their own layers, so every cell remains a native button at either screen size. */
+.river-tactical {
+  --field-ink: #183d35;
+  --field-paper: #f6f3e7;
+  --field-rule: #bdc5b4;
+  background: var(--field-paper);
+  padding: 0;
+  color: var(--field-ink);
+}
+.river-tactical .tactical-paper {
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--field-paper);
+  box-shadow: none;
+}
+.river-tactical .tactical-header {
+  padding: 12px clamp(12px, 2.7vw, 46px);
+  background: #fbf8ee;
+  border-color: #6e8175;
+}
+.river-tactical .tactical-header h2 {
+  color: var(--field-ink);
+  font: 750 clamp(17px, 1.7vw, 27px)/1.07 var(--font-sans);
+  letter-spacing: -.045em;
+}
+.river-tactical .tactical-body {
+  align-content: start;
+  padding: 16px clamp(12px, 3.5vw, 62px) 32px;
+  background: var(--field-paper);
+}
+.river-tactical .tactical-field, .river-tactical .tactical-orders { min-width: 0; }
+.river-tactical .tactical-25d-stage { padding: 18px 6px 8px 20px; }
+.river-tactical .tactical-25d-board { max-width: min(100%, max(390px, calc(100dvh - 237px)), 820px); }
+.river-tactical .scroll-mount {
+  padding: 0;
+  border: 1px solid #42594d;
+  border-radius: 0;
+  background: #dedfbe;
+  box-shadow: 0 2px 0 #69735d30;
+}
+.river-tactical .scroll-mount::before, .river-tactical .scroll-mount::after { display: none; }
+.river-board-terrain, .river-board-axes, .river-move-route {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.river-board-terrain {
+  display: grid;
+  grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr));
+}
+.river-board-terrain i {
+  background: #d6d3a3 center / cover no-repeat;
+}
+.river-board-terrain [data-terrain=plains]:nth-child(3n) { background-size: 126%; background-position:18% 20%; }
+.river-board-terrain [data-terrain=plains]:nth-child(3n+1) { background-size:136%; background-position:82% 73%; }
+.river-board-terrain [data-terrain=forest] { background-color:#798e60; }
+.river-board-terrain [data-terrain=hill] { background-color:#929481; }
+.river-board-terrain :is([data-terrain=water], [data-terrain=ford], [data-terrain=bridge]) { background-color:#709eaa; }
+.river-board-terrain :is([data-terrain=wall], [data-terrain=gate], [data-terrain=citadel]) { background-color:#ab9e83; }
+.river-board-terrain .river-crosswise { transform: rotate(90deg); }
+.river-board-axes {
+  color: #4e6055;
+  font: 650 10px/1 ui-monospace, monospace;
+}
+.river-board-axes div { display:grid; position:absolute; text-align:center; }
+.river-board-axes div:first-child { inset:-14px 0 auto; grid-template-columns: repeat(8,1fr); }
+.river-board-axes div:last-child { inset:0 auto 0 -16px; align-items:center; grid-template-rows: repeat(8,1fr); }
+.river-tactical .tactical-cells > button {
+  color: var(--field-ink);
+  border-right: 1px solid #31473b55;
+  border-bottom: 1px solid #31473b55;
+  touch-action: manipulation;
+}
+.river-tactical .tactical-cells > button:hover, .river-tactical .tactical-cells > button:focus-visible {
+  z-index: 15;
+  outline: 3px solid #234940;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px #fff3ca;
+}
+.river-tactical .tile-move { background: #fcf7ca22; box-shadow: none; }
+.river-tactical .tile-move::before {
+  content: '';
+  position: absolute;
+  width: clamp(6px, .75vw, 11px);
+  aspect-ratio: 1;
+  border: 1px solid #31574c;
+  border-radius: 50%;
+  background: #fff8dcae;
+  box-shadow: 0 0 0 1px #faf1d5;
+}
+.river-tactical .tile-selected { box-shadow: inset 0 0 0 3px #865533, inset 0 0 0 5px #fff0ba; }
+.river-tactical .terrain-caption { background:#29463ddd; color:#fff9e4; border-color:#e8e9cd99; }
+.river-tactical .tactical-header .font-mono.text-white,
+.river-tactical .tactical-orders .text-white.truncate,
+.river-tactical .tactical-orders button.text-white { color:var(--field-ink); }
+.river-tactical .tactical-orders button[class*="bg-orange-950"],
+.river-tactical .tactical-orders button[class*="bg-fuchsia-950"],
+.river-tactical .tactical-orders button[class*="bg-purple-950"] { background:#ede8dc; }
+.river-tactical .tactical-threats g line:first-child { stroke:#fff7de; stroke-width:.061; }
+.river-tactical .tactical-threats g line:nth-child(2) { stroke:#993e30; stroke-width:.033; }
+.river-tactical .tactical-threats marker path { fill:#993e30; }
+.river-tactical .tile-attack {
+  background: repeating-linear-gradient(45deg, #9a433650 0 2px, transparent 2px 10px);
+  box-shadow: inset 0 0 0 2px #933d30;
+}
+.river-move-route { width: 100%; height: 100%; z-index: 8; }
+.river-tactical .unit-token { justify-content: center; }
+.river-tactical .token-bust {
+  border-color: var(--token-ink) !important;
+  border-radius: 50% !important;
+  box-shadow: 0 0 0 1px #fff7da, 0 2px 3px #30372680;
+}
+.river-tactical .token-plinth { display: none; }
+.river-tactical .token-name {
+  color: #fff9e6;
+  background: var(--token-ink);
+  border-radius: 1px;
+  font-size: clamp(8px, .7vw, 11px);
+  padding: 1px 2px;
+}
+.river-tactical .unit-token.is-spent { filter: saturate(.42) brightness(.87); }
+.river-tactical .tactical-orders > div, .river-tactical .tactical-field > .rounded-xl {
+  background: #faf8ed;
+  border-color: var(--field-rule);
+  border-radius: 3px;
+}
+.river-tactical .tactical-orders > div:first-child { background: transparent; }
+.river-unit-heading, .river-unit-attributes, .river-unit-facts dt {
+  font: 600 10px/1.3 ui-monospace, monospace;
+  color: #4a5b50;
+}
+.river-unit-heading { display:flex; justify-content:space-between; text-transform:uppercase; letter-spacing:.06em; margin-bottom:6px; }
+.river-unit-portrait {
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  height:clamp(125px,19vh,192px);
+  background:#293c35;
+}
+.river-unit-portrait img {
+  position:absolute; right:0; top:0; width:79%; height:100%;
+  object-fit:cover; object-position:center 27%; z-index:-2;
+}
+.river-unit-portrait::before {
+  content:''; position:absolute; inset:0; z-index:-1;
+  background:linear-gradient(90deg,#283b34 0%,#283b34db 28%,transparent 72%),linear-gradient(0deg,#10281dc9,transparent 52%);
+}
+.river-unit-portrait > div { height:100%; display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; padding:13px 15px; }
+.river-unit-faction { background:var(--cloth); border:1px solid #e8e6c66b; color:#fff6df; font:600 11px/1.2 var(--font-sans); padding:3px 6px; }
+.river-unit-portrait h3 { margin:0; font:750 clamp(22px,2.4vw,36px)/1 var(--font-sans); color:#fff8e9; letter-spacing:-.045em; }
+.river-unit-portrait p { margin:4px 0 0; color:#f1f2e4; font-size:12px; }
+.river-unit-facts { display:grid; grid-template-columns:1.4fr 1.2fr 1fr 1fr; gap:8px; padding:10px 0 5px; }
+.river-unit-facts dd { margin:0; font:680 clamp(17px,1.5vw,24px)/1.2 var(--font-sans); color:var(--field-ink); }
+.river-unit-attributes { margin:4px 0; }
+.river-route-readout { display:flex; align-items:center; gap:1em; font:bold 18px/1.3 var(--font-sans); color:var(--field-ink); }
+.river-route-readout small { font:600 11px/1.3 var(--font-sans); }
+@media (min-width:1024px) {
+  .river-tactical .tactical-body { grid-template-columns:minmax(0,1.75fr) minmax(300px,1fr); column-gap:clamp(18px,3vw,60px); }
+  .river-tactical .tactical-field, .river-tactical .tactical-orders { grid-column:span 1; }
+  .river-tactical .tactical-orders { padding-left:clamp(10px,1.4vw,25px); border-left:1px solid var(--field-rule); }
+}
+@media (max-width:640px) {
+  .river-tactical .tactical-header { padding:7px 9px; gap:8px; }
+  .river-tactical .tactical-title-icon { display:none; }
+  .river-tactical .tactical-header > div, .river-tactical .tactical-header > div > div { flex-wrap:wrap; gap:5px; }
+  .river-tactical .tactical-body { padding:7px 5px 18px; }
+  .river-tactical .tactical-field { gap:3px; }
+  .river-tactical .unit-token > div:first-child { width:55%; }
+  .river-tactical .unit-token > div:nth-child(2) { margin-top:0; }
+  .river-tactical .unit-token .h-\[5px\] { height:3px; }
+  .river-tactical .unit-token .w-\[17px\] { width:12px; height:12px; }
+}

@@ -37,6 +37,7 @@ import {
 } from './map/mapCities.js';
 import { FACTION_PIGMENT, PAPER_RELIEF, buildMapTerrain, type CityRing } from './map/mapTerrain.js';
 import { WORLD_H, WORLD_W, buildMapWorld, mapToWorld } from './map/mapWorld.js';
+import type { MapCameraPosition } from './map/PaintedAtlas.js';
 import type { ActiveMapMarch } from './StrategyMap.js';
 import { Art } from './ui/Art.js';
 
@@ -44,6 +45,7 @@ import { Art } from './ui/Art.js';
 export type MapViewMode = 'auto' | 'terrain' | 'paper';
 
 interface WebGLStrategyMapProps {
+  cameraView?: React.RefObject<MapCameraPosition | null>;
   state: GameState;
   lang: Language;
   selectedCityId: string | null;
@@ -127,6 +129,7 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 export function WebGLStrategyMap({
+  cameraView,
   state,
   lang,
   selectedCityId,
@@ -266,7 +269,26 @@ export function WebGLStrategyMap({
     };
     controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
     controls.target.set(realmView.x, 0, realmView.z);
+    const previousView = cameraView?.current;
+    if (previousView) {
+      const { wx, wz } = mapToWorld(previousView.x, previousView.y);
+      controls.target.set(wx, 0, wz);
+      const radius = THREE.MathUtils.clamp(realmView.dist / previousView.zoom, controls.minDistance, controls.maxDistance);
+      camera.position.setFromSphericalCoords(radius, previousView.polar ?? 0.61, previousView.azimuth ?? 0).add(controls.target);
+    }
     controls.update();
+    const rememberView = () => {
+      if (!cameraView) return;
+      cameraView.current = {
+        x: (controls.target.x / WORLD_W + .5) * MAP_WIDTH,
+        y: (controls.target.z / WORLD_H + .5) * MAP_HEIGHT,
+        zoom: realmView.dist / camera.position.distanceTo(controls.target),
+        azimuth: controls.getAzimuthalAngle(),
+        polar: controls.getPolarAngle(),
+      };
+    };
+    controls.addEventListener('change', rememberView);
+    rememberView();
 
     scene.add(
       myth
@@ -1073,6 +1095,7 @@ export function WebGLStrategyMap({
       window.removeEventListener('keydown', onKeyDown);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       apiRef.current = null;
+      controls.removeEventListener('change', rememberView);
       controls.dispose();
       army?.dispose();
       environment.dispose();

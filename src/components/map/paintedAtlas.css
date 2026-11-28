@@ -1,0 +1,32 @@
+.river-atlas.map-table, .river-atlas .map-3d-stage, .river-atlas-surface {
+  background: #c6d7c4;
+  perspective: none;
+  border: 0;
+}
+.river-atlas-surface { position: absolute; inset: 0; overflow: hidden; }
+.river-atlas-surface > svg { touch-action: none; display: block; }
+.river-atlas .river-atlas-label, .river-atlas .river-atlas-geography {
+  fill: #223d36;
+  paint-order: stroke fill;
+  stroke: #f4f0d9;
+  stroke-width: 2.7px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.river-atlas-label { font: 650 10px system-ui, sans-serif; }
+.river-atlas-label.capital { font-size: 12.5px; font-weight: 750; }
+.river-atlas .river-atlas-label.chosen { font-weight: 800; stroke-width: 4px; fill: #143d29; }
+.river-atlas .river-atlas-geography { font: italic 10px Georgia, serif; fill: #385e59; stroke-width: 2px; }
+.river-atlas .river-atlas-geography.river { fill: #245e74; }
+.river-atlas-pin { cursor: pointer; }
+.river-atlas-pin:focus-visible { outline: 2px solid #7c361c; outline-offset: 2px; }
+.river-atlas-roads > g > path:last-child { stroke: #636442; opacity: .80; }
+.river-atlas-roads > g[data-adjacent] > path:last-child { stroke: #51572b; opacity: .98; }
+.river-atlas > div:first-child { align-items: flex-start; }
+.river-atlas > div:first-child > div { background: #f8f4e7ed; border: 1px solid #aebba2; border-radius: .4rem; }
+.river-atlas > div:first-child > div:nth-child(2) { padding: .22rem; }
+.river-atlas > div:first-child button { color: #244a42; border-color: #bbc5ad; background: #f6f3e4; }
+.river-atlas > div:first-child .ink-panel span { color: #274238; }
+.river-atlas > div:first-child button:disabled { opacity: .45; }
+.river-atlas > div:first-child button:hover:not(:disabled) { background: #e0e9d4; }
+.river-atlas-realm { font: 700 19px system-ui, sans-serif; letter-spacing:3px; paint-order:stroke fill; stroke:#f1efd1; stroke-width:2.2px; stroke-linejoin:round; opacity:.83; }

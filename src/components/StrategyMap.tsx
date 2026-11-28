@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Compass,
   Crosshair,
@@ -37,9 +37,13 @@ import type {
   PlayableFactionId,
 } from '../game/types.js';
 import { TERRAIN_TEXT, tLoc } from '../i18n/translations.js';
-import { useArtLook } from '../utils/artLook.js';
+import { useArtLook, useVisualTheme } from '../utils/artLook.js';
+import { PaintedAtlasCities, PaintedAtlasLand, type MapCameraPosition } from './map/PaintedAtlas.js';
+import './map/paintedAtlas.css';
 import { MapAtmosphereCanvas } from './MapAtmosphereCanvas.js';
-import { WebGLStrategyMap, type MapViewMode } from './WebGLStrategyMap.js';
+import type { MapViewMode } from './WebGLStrategyMap.js';
+
+const WebGLStrategyMap = lazy(() => import('./WebGLStrategyMap.js').then(module => ({ default: module.WebGLStrategyMap })));
 
 export interface ActiveMapMarch {
   id: string;
@@ -186,6 +190,9 @@ export function StrategyMap({
   const cities = Object.values(state.cities);
   // The 3D map reads the art look when it is built, so a change of look rebuilds it.
   const artLook = useArtLook();
+  const painted = useVisualTheme() === 'river-ink';
+  const camera = useRef<MapCameraPosition | null>(null);
+  const flatSvg = useRef<SVGSVGElement>(null);
   const selectedCity = selectedCityId ? state.cities[selectedCityId] : null;
   const strikeableIds = new Set(getStrikeableEnemyCityIds(state, state.playerFaction));
 
@@ -194,12 +201,25 @@ export function StrategyMap({
     const p = new URLSearchParams(window.location.search).get('mapMode');
     return p === '2d' ? '2d' : 'webgl';
   });
+  const webgl = !painted && mapMode === 'webgl';
   const [viewMode, setViewMode] = useState<MapViewMode>(() => {
     const p = new URLSearchParams(window.location.search).get('mapView');
     return p === 'paper' || p === 'terrain' ? p : 'auto';
   });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  // Both chart renderers store their centre in the same 1000 × 660 game projection.
+  useLayoutEffect(() => {
+    if (webgl || !camera.current) return;
+    const { x, y, zoom: savedZoom } = camera.current;
+    setZoom(savedZoom);
+    setPan({ x: (MAP_WIDTH / 2 - x) * savedZoom, y: (MAP_HEIGHT / 2 - y) * savedZoom });
+  }, [webgl]);
+  function moveChart(z: number, offset: {x: number; y: number}) {
+    camera.current = { ...camera.current, x: MAP_WIDTH / 2 - offset.x / z, y: MAP_HEIGHT / 2 - offset.y / z, zoom: z };
+    setPan(offset);
+    setZoom(z);
+  }
   const [isDragging, setIsDragging] = useState(false);
   const dragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0, moved: false });
 
@@ -228,8 +248,12 @@ export function StrategyMap({
   }, [activeMapMarch?.id]);
 
   const clampPan = (nx: number, ny: number, z: number) => {
-    const maxX = ((z - 1) * MAP_WIDTH) / 2 + 40;
-    const maxY = ((z - 1) * MAP_HEIGHT) / 2 + 30;
+    const svg = flatSvg.current;
+    const scale = svg?.getScreenCTM()?.a || 1;
+    const width = painted && svg ? Math.min(MAP_WIDTH, svg.clientWidth / scale) : MAP_WIDTH;
+    const height = painted && svg ? Math.min(MAP_HEIGHT, svg.clientHeight / scale) : MAP_HEIGHT;
+    const maxX = Math.max(0, (z * MAP_WIDTH - width) / 2) + (painted ? 0 : 40);
+    const maxY = Math.max(0, (z * MAP_HEIGHT - height) / 2) + (painted ? 0 : 30);
     return {
       x: Math.max(-maxX, Math.min(maxX, nx)),
       y: Math.max(-maxY, Math.min(maxY, ny)),
@@ -237,9 +261,9 @@ export function StrategyMap({
   };
 
   const applyZoom = (nextZoom: number) => {
-    const clamped = Math.max(1, Math.min(2.4, Number(nextZoom.toFixed(2))));
-    setZoom(clamped);
-    setPan((prev) => (clamped === 1 ? { x: 0, y: 0 } : clampPan(prev.x, prev.y, clamped)));
+    const clamped = Math.max(1, Math.min(painted ? 4 : 2.4, Number(nextZoom.toFixed(2))));
+    const ratio = clamped / zoom;
+    moveChart(clamped, clamped === 1 ? { x: 0, y: 0 } : clampPan(pan.x * ratio, pan.y * ratio, clamped));
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
@@ -249,7 +273,8 @@ export function StrategyMap({
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (zoom <= 1) return;
+    dragStart.current.moved = false;
+    if (!painted && zoom <= 1) return;
     setIsDragging(true);
     dragStart.current = {
       x: e.clientX,
@@ -267,7 +292,8 @@ export function StrategyMap({
     if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
       dragStart.current.moved = true;
     }
-    setPan(clampPan(dragStart.current.panX + dx, dragStart.current.panY + dy, zoom));
+    const factor = flatSvg.current?.getScreenCTM()?.a || 1;
+    moveChart(zoom, clampPan(dragStart.current.panX + dx / factor, dragStart.current.panY + dy / factor, zoom));
   };
 
   const handlePointerUp = () => setIsDragging(false);
@@ -296,7 +322,7 @@ export function StrategyMap({
   const viewTransform = `translate(${MAP_WIDTH / 2 + pan.x}, ${MAP_HEIGHT / 2 + pan.y}) scale(${zoom}) translate(${-MAP_WIDTH / 2}, ${-MAP_HEIGHT / 2})`;
 
   return (
-    <div className="absolute inset-0 map-table overflow-hidden">
+    <div data-painted-scene={painted ? "atlas" : undefined} className={`absolute inset-0 map-table overflow-hidden ${painted ? 'river-atlas' : ''}`}>
       {/* Map tools float over the table; the map itself owns the space */}
       <div className="absolute top-2.5 inset-x-3 z-30 flex flex-wrap items-start justify-between gap-2 text-xs pointer-events-none">
         <div className="pointer-events-auto ink-panel rounded-md px-3 py-1.5 flex flex-wrap items-center gap-3">
@@ -346,7 +372,7 @@ export function StrategyMap({
           </button>
 
           {/* Map view: living 3D map (terrain or paper sheet) or the flat drawing */}
-          <div className="flex items-center rounded-md border border-slate-700/80 bg-slate-900/85 overflow-hidden text-[11px] font-semibold">
+          {!painted && <div className="flex items-center rounded-md border border-slate-700/80 bg-slate-900/85 overflow-hidden text-[11px] font-semibold">
             {(
               [
                 { id: 'auto', en: 'Auto', zh: '自动' },
@@ -389,7 +415,7 @@ export function StrategyMap({
             >
               {lang === 'zh' ? '平面' : 'Flat'}
             </button>
-          </div>
+          </div>}
 
           <button
             type="button"
@@ -404,7 +430,7 @@ export function StrategyMap({
             <span>{lang === 'zh' ? '势力版图' : 'Realms'}</span>
           </button>
 
-          {mapMode !== 'webgl' && (
+          {!webgl && (
             <>
               <button
                 type="button"
@@ -423,6 +449,7 @@ export function StrategyMap({
                 <button
                   type="button"
                   onClick={() => applyZoom(zoom - 0.3)}
+                  aria-label={lang === 'zh' ? '缩小地图' : 'Zoom out'}
                   disabled={zoom <= 1}
                   className="p-1 text-slate-300 hover:bg-white/10 disabled:opacity-35 cursor-pointer"
                 >
@@ -434,7 +461,8 @@ export function StrategyMap({
                 <button
                   type="button"
                   onClick={() => applyZoom(zoom + 0.3)}
-                  disabled={zoom >= 2.4}
+                  aria-label={lang === 'zh' ? '放大地图' : 'Zoom in'}
+                  disabled={zoom >= (painted ? 4 : 2.4)}
                   className="p-1 text-slate-300 hover:bg-white/10 disabled:opacity-35 cursor-pointer"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
@@ -442,6 +470,7 @@ export function StrategyMap({
                 {zoom > 1 && (
                   <button
                     type="button"
+                    aria-label={lang === 'zh' ? '重置地图视角' : 'Reset map view'}
                     onClick={() => applyZoom(1)}
                     className="p-1 text-slate-300 hover:bg-white/10 border-l border-slate-700 cursor-pointer"
                   >
@@ -457,7 +486,7 @@ export function StrategyMap({
       {/* 3D Perspective Tabletop / Real-Time Three.js WebGL World Stage */}
       <div
         className={
-          mapMode === 'webgl'
+          webgl || painted
             ? 'absolute inset-0'
             : 'absolute inset-0 flex items-center justify-center px-4 pb-4 pt-14 [container-type:size]'
         }
@@ -465,41 +494,46 @@ export function StrategyMap({
       <div
         className="relative map-3d-stage"
         style={
-          mapMode === 'webgl'
+          webgl || painted
             ? { width: '100%', height: '100%' }
             : { width: 'min(100cqw, calc(100cqh * 1000 / 660))', aspectRatio: '1000 / 660' }
         }
       >
-        {mapMode === 'webgl' ? (
-          <WebGLStrategyMap
-            key={artLook}
-            state={state}
-            lang={lang}
-            selectedCityId={selectedCityId}
-            attackMode={attackMode}
-            activeMapMarch={activeMapMarch}
-            onSelectCity={onSelectCity}
-            onQuickTargetEnemy={onQuickTargetEnemy}
-            onInspectHero={onInspectHero}
-            onEnterCity={onEnterCity}
-            diveCityId={diveCityId}
-            viewMode={viewMode}
-            showRealms={showTerritory}
-            paused={paused}
-            previewRoute={previewRoute}
-            onWebGLFallback={() => setMapMode('2d')}
-          />
+        {webgl ? (
+          <Suspense fallback={null}>
+            <WebGLStrategyMap
+              key={artLook}
+              cameraView={camera}
+              state={state}
+              lang={lang}
+              selectedCityId={selectedCityId}
+              attackMode={attackMode}
+              activeMapMarch={activeMapMarch}
+              onSelectCity={onSelectCity}
+              onQuickTargetEnemy={onQuickTargetEnemy}
+              onInspectHero={onInspectHero}
+              onEnterCity={onEnterCity}
+              diveCityId={diveCityId}
+              viewMode={viewMode}
+              showRealms={showTerritory}
+              paused={paused}
+              previewRoute={previewRoute}
+              onWebGLFallback={() => setMapMode('2d')}
+            />
+          </Suspense>
         ) : (
           <div
-            className="w-full h-full map-3d-surface relative theme-art-grade scroll-mount overflow-hidden"
+            className={painted ? "river-atlas-surface" : "w-full h-full map-3d-surface relative theme-art-grade scroll-mount overflow-hidden"}
           >
             {/* 60fps Seasonal Weather, Volumetric Drifting Clouds & Battle Smoke Overlay */}
-            <MapAtmosphereCanvas
+            {!painted && <MapAtmosphereCanvas
               season={state.season}
               cities={cities}
               recentMarches={state.recentMarches}
-            />
+            />}
           <svg
+            ref={flatSvg}
+            preserveAspectRatio={painted ? 'xMidYMid slice' : 'xMidYMid meet'}
             viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
             className={`w-full h-full select-none ${
               zoom > 1 ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : ''
@@ -509,8 +543,8 @@ export function StrategyMap({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerLeave={handlePointerUp}
-            role="img"
-            aria-label="3D Relief Strategic Map of Three Kingdoms China (214 AD)"
+            role={painted ? 'group' : 'img'}
+            aria-label={lang === 'zh' ? '天下舆图' : 'Campaign atlas'}
           >
             <defs>
               {/* Luminous Modern Sapphire Ocean */}
@@ -643,6 +677,7 @@ export function StrategyMap({
             </defs>
 
             <g transform={viewTransform}>
+              {painted ? <PaintedAtlasLand cities={state.cities} factions={state.factions} realms={showTerritory} geography={showGeoLabels} lang={lang} /> : <>
               {/* 1. Luminous Deep Ocean */}
               <rect
                 x="-120"
@@ -926,16 +961,17 @@ export function StrategyMap({
                 </g>
               )}
 
+              </>}
               {/* 8. Curved Elevated Campaign Supply Routes */}
-              <g fill="none" strokeLinecap="round">
+              <g fill="none" strokeLinecap="round" className={painted ? "river-atlas-roads" : undefined}>
                 {edges.map(({ a, b, isAdjacentToSelected, isRiverRoute }) => {
                   const d = curvedRoadPath(a, b);
                   return (
-                    <g key={`road3d-${a.id}-${b.id}`}>
+                    <g key={`road3d-${a.id}-${b.id}`} data-adjacent={isAdjacentToSelected || undefined}>
                       <path
                         d={d}
-                        stroke="#0a0806"
-                        strokeOpacity={isAdjacentToSelected ? 0.75 : 0.45}
+                        stroke={painted ? '#f6f0cf' : '#0a0806'}
+                        strokeOpacity={painted ? (isAdjacentToSelected ? 0.75 : 0.18) : (isAdjacentToSelected ? 0.75 : 0.45)}
                         strokeWidth={isAdjacentToSelected ? 4.6 : 2.8}
                       />
                       <path
@@ -956,6 +992,10 @@ export function StrategyMap({
                 })}
               </g>
 
+              {painted && previewRoute && [previewRoute.fromCityId, previewRoute.pincerFromCityId].map(id => {
+                const from = id && state.cities[id], to = state.cities[previewRoute.toCityId];
+                return from && to ? <path key={id} d={curvedRoadPath(from,to)} stroke="#a52e20" strokeWidth="3" strokeDasharray="6 3" fill="none" pointerEvents="none" /> : null;
+              })}
               {/* 9. Animated Campaign March Arcs & Operation Impact FX */}
               <g fill="none">
                 {state.recentMarches.slice(0, 4).map((march) => {
@@ -1020,7 +1060,14 @@ export function StrategyMap({
               </g>
 
               {/* 10. 3D ISOMETRIC CHINESE CITADELS & IMPERIAL PALACE CITIES */}
-              {cities.map((city) => {
+              {painted ? <PaintedAtlasCities state={state} lang={lang} selected={selectedCityId}
+                hovered={hoveredCityId} zoom={zoom} strikeable={strikeableIds} attackMode={attackMode}
+                onHover={setHoveredCityId} onEnter={onEnterCity} onInspect={onInspectHero}
+                onChoose={(id, keyboard) => {
+                  if (!keyboard && dragStart.current.moved) return;
+                  if (attackMode && strikeableIds.has(id)) onQuickTargetEnemy(id);
+                  else onSelectCity(id);
+                }} /> : cities.map((city) => {
                 const palette = FACTION_PALETTE[city.owner];
                 const isSelected = city.id === selectedCityId;
                 const isHovered = city.id === hoveredCityId;
@@ -1474,7 +1521,7 @@ export function StrategyMap({
             </g>
 
             {/* Fixed Map HUD Chrome */}
-            <g pointerEvents="none">
+            {!painted && <g pointerEvents="none">
               {GRATICULE_LONS.map((g) => (
                 <text
                   key={`tick-lon3d-${g.label}`}
@@ -1527,7 +1574,7 @@ export function StrategyMap({
                   {lang === 'zh' ? '500 里 · 250 km' : '250 km · 500 Li'}
                 </text>
               </g>
-            </g>
+            </g>}
           </svg>
           </div>
         )}
@@ -1553,7 +1600,7 @@ export function StrategyMap({
         )}
 
         {/* Floating City Inspector Tooltip */}
-        {mapMode !== 'webgl' && hoveredCity && (
+        {!webgl && !painted && hoveredCity && (
           <div className="pointer-events-none absolute top-3 left-3 z-20 rounded-xl bg-slate-950/90 border border-cyan-400/45 px-3.5 py-2.5 shadow-2xl backdrop-blur-md text-xs max-w-[240px]">
             <div className="flex items-center justify-between gap-3 mb-1">
               <span className="font-display font-bold text-sm text-white">
@@ -1590,7 +1637,7 @@ export function StrategyMap({
         )}
 
         {/* Zoom / 3D Hint */}
-        {mapMode !== 'webgl' && zoom === 1 && (
+        {!webgl && !painted && zoom === 1 && (
           <div className="pointer-events-none absolute bottom-2.5 right-3 text-[10px] text-slate-200/80 bg-slate-950/75 px-3 py-1 rounded-full border border-amber-400/25 flex items-center gap-1.5">
             <Compass className="w-3 h-3 text-cyan-400" />
             <span>

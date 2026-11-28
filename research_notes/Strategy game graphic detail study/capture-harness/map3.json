@@ -1,0 +1,5 @@
+{ "url": "http://localhost:5173/?faction=shu&lang=en&mapDebug=1&look=classic", "port": 9343, "steps": [
+  { "wait": 6000, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/map_classic_far_realm.png" },
+  { "eval": "window.__map.api.flyToProvince('jing')", "wait": 3000 },
+  { "eval": "(()=>{const m=window.__map; const t=m.controls.target; const o=m.camera.position.clone().sub(t); const r=0.62; const len=26; const y=Math.cos(r)*len; const h=Math.sin(r)*len; const hl=Math.hypot(o.x,o.z)||1; m.camera.position.set(t.x+o.x/hl*h, y, t.z+o.z/hl*h); m.controls.update(); return m.camera.position.toArray()})()", "wait": 1500, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/map_classic_near_cities.png" }
+]}

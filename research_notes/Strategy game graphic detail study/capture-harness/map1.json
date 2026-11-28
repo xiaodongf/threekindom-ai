@@ -1,0 +1,7 @@
+{ "url": "http://localhost:5173/?faction=shu&lang=en&mapDebug=1", "port": 9341, "steps": [
+  { "wait": 7000, "eval": "(()=>{const c=document.createElement('canvas');const g=c.getContext('webgl2');const e=g.getExtension('WEBGL_debug_renderer_info');return {gpu:e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):'?', dpr:devicePixelRatio, map: !!window.__map, title: document.title, text: document.body.innerText.slice(0,200)}})()", "log": "env" },
+  { "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/map_myth_far_realm.png" },
+  { "eval": "(()=>{const m=window.__map; if(!m) return null; const i=m.renderer.info; return {calls:i.render.calls, tris:i.render.triangles, geoms:i.memory.geometries, tex:i.memory.textures, programs:i.programs?.length, pr:m.renderer.getPixelRatio(), size:[m.renderer.domElement.width,m.renderer.domElement.height], level:m.getLevel(), gl: window.__glStats()}})()", "log": "far info" },
+  { "eval": "window.__map && window.__map.api.flyToProvince('jing')", "wait": 3500, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/map_myth_province_jing.png" },
+  { "eval": "(()=>{const m=window.__map; if(!m) return null; const i=m.renderer.info; return {calls:i.render.calls, tris:i.render.triangles, level:m.getLevel(), dist:m.camera.position.distanceTo(m.controls.target), gl: window.__glStats()}})()", "log": "province info" }
+]}

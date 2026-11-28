@@ -9,6 +9,7 @@
 //   npm run capture -- --label before
 //   npm run capture -- --label after --only duel,war --looks myth
 //   npm run capture -- --label after --timing
+//   npm run capture -- --label themes --themes classic,river-ink
 //   npm run capture -- --sheet before after
 //
 // Output goes to captures/<label>/ (ignored by git): one PNG per preset and metrics.json.
@@ -60,6 +61,42 @@ const READY = {
  * scene's own canvas (the duel stage and the tactical board do not fill the window).
  */
 const SCENES = {
+  cover: {
+    url: '/?lang=en',
+    ready: "!!document.querySelector('[data-theme-choice]')",
+    settle: 850,
+    shots: [{ name: 'opening' }],
+  },
+  atlas: {
+    url: '/?faction=shu&lang=en&mapDebug=1',
+    ready: "!!(window.__map || document.querySelector('[data-painted-scene=atlas]') || document.querySelector('.map-table svg[role=img]'))",
+    settle: 1500,
+    shots: [{ name: 'campaign_atlas' }],
+  },
+  mountedduel: {
+    url: '/?faction=shu&lang=en&demoDuel=1&atk=guanyu&def=chengpu&demoTerrain=river&duelCity=jiangling',
+    ready: "!!(document.querySelector('[data-painted-duel]') || window.__duelStage?.phase === 'idle' || document.querySelector('[data-duel-fallback]'))",
+    settle: 2300,
+    shots: [{ name: 'mounted_exchange' }],
+  },
+  jianglingcity: {
+    url: '/?faction=shu&lang=en&demoCity=jiangling&cityDebug=1',
+    ready: "!!(window.__city || document.querySelector('[data-painted-scene=city]'))",
+    settle: 1800,
+    shots: [{ name: 'city_districts' }],
+  },
+  jianglingfleet: {
+    url: '/?faction=shu&lang=en&demoWar=jiangling',
+    ready: "!!document.querySelector('.painted-theater canvas')",
+    settle: 1800,
+    shots: [{ name: 'fleet_approach' }, { name: 'fleet_exchange', wait: 1900 }],
+  },
+  jianglingboard: {
+    url: '/?faction=wu&lang=en&demoTactical=jiangling',
+    ready: "!!document.querySelector('[aria-label=\"8×8 battlefield\"], [aria-label=\"8×8 战场\"]')",
+    settle: 2000,
+    shots: [{ name: 'board_and_orders' }],
+  },
   map: {
     url: '/?faction=shu&lang=en&mapDebug=1',
     ready: READY.map,
@@ -466,10 +503,18 @@ const withTimeout = (promise, ms, what) =>
 // ------------------------------------------------------------------------------------- runs
 let portCounter = 9500 + Math.floor(Math.random() * 300);
 
+function captureUrl(def, look, opts) {
+  const url = new URL(def.url, opts.base);
+  url.searchParams.set(opts.themes ? 'theme' : 'look', look);
+  for (const query of opts.query) {
+    for (const [key, value] of new URLSearchParams(query)) url.searchParams.set(key, value);
+  }
+  return url.href;
+}
+
 async function captureScene(key, look, opts, outDir) {
   const def = SCENES[key];
-  const extra = opts.query.length ? '&' + opts.query.join('&') : '';
-  const url = `${opts.base}${def.url}&look=${look}${extra}`;
+  const url = captureUrl(def, look, opts);
   const [width, height] = def.size ?? [1600, 900];
   const page = await openPage({ url, width, height, dpr: def.dpr ?? 1, uncapped: false, port: ++portCounter });
   const results = [];
@@ -504,8 +549,7 @@ async function captureScene(key, look, opts, outDir) {
 /** Frame interval and GPU time with the frame limiter off, at pixel ratio 1, on the scene's first preset. */
 async function timeScene(key, look, opts) {
   const def = SCENES[key];
-  const extra = opts.query.length ? '&' + opts.query.join('&') : '';
-  const url = `${opts.base}${def.url}&look=${look}${extra}`;
+  const url = captureUrl(def, look, opts);
   const page = await openPage({ url, width: 1600, height: 900, dpr: 1, uncapped: true, port: ++portCounter });
   try {
     await waitReady(page, def);
@@ -530,7 +574,7 @@ async function runCapture(opts) {
   const metrics = existsSync(metricsFile) ? JSON.parse(readFileSync(metricsFile, 'utf8')) : { shots: {}, timing: {} };
   const failures = [];
   for (const key of opts.only) {
-    for (const look of opts.looks) {
+    for (const look of (opts.themes ?? opts.looks)) {
       console.log(`${key} (${look})`);
       try {
         const def = SCENES[key];
@@ -615,12 +659,19 @@ function parseArgs(argv) {
     if (a === '--label') opts.label = argv[++i];
     else if (a === '--only') opts.only = argv[++i].split(',').filter(Boolean);
     else if (a === '--looks') opts.looks = argv[++i].split(',').filter(Boolean);
+    else if (a === '--themes') opts.themes = argv[++i].split(',').filter(Boolean);
     else if (a === '--timing') opts.timing = true;
     else if (a === '--motion') opts.motion = true;
     else if (a === '--base') opts.base = argv[++i].replace(/\/$/, '');
     else if (a === '--query') opts.query.push(argv[++i]);
     else if (a === '--sheet') opts.sheet = [argv[++i], argv[++i]];
     else throw new Error(`Unknown option ${a}`);
+  }
+  if (opts.themes) {
+    if (!opts.themes.length || opts.themes.some(theme => !['classic', 'river-ink'].includes(theme))) {
+      throw new Error('--themes accepts classic and river-ink');
+    }
+    if (!argv.includes('--only')) opts.only = ['cover', 'atlas', 'jianglingcity', 'jianglingboard', 'mountedduel', 'jianglingfleet'];
   }
   const unknown = opts.only.filter((k) => !SCENES[k]);
   if (unknown.length) throw new Error(`Unknown scene(s): ${unknown.join(', ')}. Known: ${Object.keys(SCENES).join(', ')}`);

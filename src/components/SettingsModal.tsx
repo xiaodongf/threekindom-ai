@@ -7,7 +7,7 @@ import type {
   Language,
 } from '../game/types.js';
 import { UI_TEXT, tLoc } from '../i18n/translations.js';
-import { getArtLook, setArtLook, type ArtLook } from '../utils/artLook.js';
+import { setArtLook, useArtLook, useVisualTheme, type ArtLook } from '../utils/artLook.js';
 import {
   applyMotionPreference,
   loadMotionPreference,
@@ -15,6 +15,8 @@ import {
 } from '../utils/motion.js';
 import { setComfort, useComfort } from '../utils/comfort.js';
 import { getAutoTier, setQualityChoice, useQualityChoice, type QualityChoice } from '../utils/quality.js';
+
+import { VisualThemeSwitch } from './ui/VisualThemeSwitch.js';
 
 const MOTION_OPTIONS: Array<{ id: MotionPreference; en: string; zh: string }> = [
   { id: 'system', en: 'Follow system', zh: '跟随系统' },
@@ -59,21 +61,22 @@ export function SettingsModal({
   const [apiKey, setApiKey] = useState(currentConfig.apiKey || '');
   const [baseUrl, setBaseUrl] = useState(currentConfig.baseUrl || '');
   const [motion, setMotion] = useState<MotionPreference>(() => loadMotionPreference());
-  const [look, setLook] = useState<ArtLook>(() => getArtLook());
+  const look = useArtLook();
+  const theme = useVisualTheme();
   const quality = useQualityChoice();
   const comfort = useComfort();
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="ink-panel gold-border-glow rounded-2xl max-w-lg w-full p-6 space-y-5">
+      <div role="dialog" aria-modal="true" aria-labelledby="game-settings-title" className="ink-panel gold-border-glow rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-6 space-y-5">
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <div className="flex items-center gap-2">
             <Cpu className="w-5 h-5 text-[#d4a853]" />
-            <h2 className="font-display text-lg font-bold text-[#f7efe0]">
-              {tLoc(UI_TEXT.providerSettingsTitle, lang)}
+            <h2 id="game-settings-title" className="font-display text-lg font-bold text-[#f7efe0]">
+              {lang === 'zh' ? '游戏设置' : 'Game settings'}
             </h2>
           </div>
-          <button onClick={onClose} className="text-[#9ea3ae] hover:text-white cursor-pointer">
+          <button onClick={onClose} aria-label={lang === 'zh' ? '关闭设置' : 'Close settings'} className="text-[#9ea3ae] hover:text-white cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -81,6 +84,11 @@ export function SettingsModal({
         <p className="text-xs text-[#b8b2a2] leading-relaxed">
           {tLoc(UI_TEXT.providerSettingsDesc, lang)}
         </p>
+
+        <section>
+          <h3 className="text-xs font-semibold text-slate-100 mb-2">{lang === 'zh' ? '视觉主题' : 'Visual theme'}</h3>
+          <VisualThemeSwitch lang={lang} showArt />
+        </section>
 
         {/* Server Detected Providers */}
         <div className="grid grid-cols-2 gap-2">
@@ -209,10 +217,9 @@ export function SettingsModal({
           </div>
         </div>
 
-        {/* Art style: switches at once; battle scenes pick it up the next time they open */}
-        <div className="border-t border-white/10 pt-4">
+        {theme === 'classic' && <div className="border-t border-white/10 pt-4">
           <div className="text-xs font-semibold text-[#f5ecd7] mb-1">
-            {lang === 'zh' ? '美术风格' : 'Art style'}
+            {lang === 'zh' ? '经典配色' : 'Classic palette'}
           </div>
           <p className="text-[11px] text-[#b8b2a2] mb-2">
             {lang === 'zh'
@@ -225,10 +232,7 @@ export function SettingsModal({
                 key={opt.id}
                 type="button"
                 aria-pressed={look === opt.id}
-                onClick={() => {
-                  setLook(opt.id);
-                  setArtLook(opt.id);
-                }}
+                onClick={() => setArtLook(opt.id)}
                 className={`py-1.5 rounded-md border text-xs font-semibold cursor-pointer ${
                   look === opt.id
                     ? 'border-amber-300 bg-amber-400/15 text-amber-100'
@@ -239,7 +243,7 @@ export function SettingsModal({
               </button>
             ))}
           </div>
-        </div>
+        </div>}
 
         {/* Battle comfort: screen shake and flashes each have their own switch */}
         <div className="border-t border-white/10 pt-4">

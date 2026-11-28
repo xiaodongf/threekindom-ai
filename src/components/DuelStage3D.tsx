@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { getHeroDuelProfile } from '../game/heroDuelProfiles.js';
 import type { General, Language, TerrainType } from '../game/types.js';
@@ -33,6 +33,9 @@ import { createSceneEnvironment } from './gfx/sceneEnvironment.js';
 import { applyToneMapping, toneExposure } from './gfx/toneMapping.js';
 import { Art } from './ui/Art.js';
 import { bestArt } from '../utils/art.js';
+import { useVisualTheme } from '../utils/artLook.js';
+import { prefersReducedMotion } from '../utils/motion.js';
+import { hasPaintedRider, makePaintedDuel } from './riverInk/paintedDuel.js';
 
 /** Strength of the lens-side key light that follows each general (candela) */
 const HERO_KEY_INTENSITY = 24;
@@ -51,6 +54,7 @@ interface DuelStage3DProps {
   defender: General;
   terrain: TerrainType;
   isNight?: boolean;
+  cityId?: string;
   lang: Language;
   atkHp: number;
   defHp: number;
@@ -100,6 +104,7 @@ export function DuelStage3D({
   defender,
   terrain,
   isNight = false,
+  cityId,
   lang,
   atkHp,
   defHp,
@@ -115,6 +120,11 @@ export function DuelStage3D({
 }: DuelStage3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
+  const visualTheme = useVisualTheme();
+  const calm = prefersReducedMotion();
+  const paintedCanvas = useRef<HTMLCanvasElement>(null);
+  const painted = visualTheme === 'river-ink';
+  const useCels = painted && (webglFailed || calm || (hasPaintedRider(attacker) && hasPaintedRider(defender)));
   const [letterboxAmount, setLetterboxAmount] = useState(0);
   const [chronoTint, setChronoTint] = useState(0);
 
@@ -187,9 +197,150 @@ export function DuelStage3D({
     }
   }, [finaleWinner, demoTimeSec]);
 
+  // The same clock owns the round callbacks in the painted stage, WebGL stage and
+  // software fallback. Switching renderers preserves the phase and the fired cue set.
+  const sampleClock = useCallback((clockDt: number, simDt: number, totalElapsed: number) => {
+    const st = stateRef.current;
+
+    let poseDt = simDt;
+    let sampled: SampledDuelFrame;
+    let completed: DuelExchangeEvent | null = null;
+    if (st.phase === 'intro') {
+      st.phaseTime += clockDt;
+      sampled = sampleIntroFrame(st.phaseTime, atkProfile, defProfile);
+      if (st.phaseTime >= INTRO_DURATION) {
+        st.phase = st.finaleWinner ? 'finale' : 'idle';
+        st.phaseTime = 0;
+        callbacksRef.current.onIntroComplete?.();
+      }
+    } else if (st.phase === 'exchange' && st.plan && st.activeEvent) {
+      const plan = st.plan;
+      const ev = st.activeEvent;
+      const scale = sampleExchangeFrame(st.phaseTime, plan, hpRef.current.atk, hpRef.current.def, atkProfile, defProfile).timeScale;
+      st.phaseTime += clockDt * scale;
+      poseDt = simDt * scale;
+      sampled = sampleExchangeFrame(st.phaseTime, plan, hpRef.current.atk, hpRef.current.def, atkProfile, defProfile);
+
+      if (plan.cutIn) {
+        const shouldShow = st.phaseTime >= plan.cutIn.start && st.phaseTime <= plan.cutIn.end;
+        if (shouldShow && !st.cutInActive) {
+          st.cutInActive = true;
+          battleAudio.playBulletTimeWhoosh(0.22);
+          const hero = plan.cutIn.side === 'left' ? attacker : defender;
+          const prof = plan.cutIn.side === 'left' ? atkProfile : defProfile;
+          const chrono = plan.cutIn.kind === 'chrono';
+          callbacksRef.current.onCutInChange?.({
+            side: plan.cutIn.side,
+            heroName: hero.name,
+            skillName: chrono ? { en: 'Chrono-Insight Counter', zh: '穿越者先知破招' } : hero.signatureSkill.name,
+            battleCry: chrono
+              ? { en: 'Your historical flaw is laid bare — strike now!', zh: '史书破绽已尽收眼底——破招！' }
+              : hero.signatureSkill.battleCry,
+            portrait: hero.portrait,
+            accentColor: chrono ? '#38bdf8' : prof.auraColor,
+            kind: plan.cutIn.kind,
+          });
+        } else if (!shouldShow && st.cutInActive) {
+          st.cutInActive = false;
+          callbacksRef.current.onCutInChange?.(null);
+        }
+      }
+
+      for (const cue of plan.swingCues) {
+        if (st.phaseTime >= cue.time && !st.firedKeys.has(cue.key)) {
+          st.firedKeys.add(cue.key);
+          battleAudio.playWeaponSwing(cue.weight, 0.16);
+        }
+      }
+
+      if (!st.hpApplied && st.phaseTime >= plan.hpApplyTime) {
+        st.hpApplied = true;
+        callbacksRef.current.onApplyHp?.(ev.atkHpAfter, ev.defHpAfter);
+      }
+
+      if (st.phaseTime >= plan.duration) {
+        if (st.cutInActive) {
+          st.cutInActive = false;
+          callbacksRef.current.onCutInChange?.(null);
+        }
+        completed = ev;
+      }
+    } else if (st.phase === 'finale' && st.finaleWinner) {
+      const scale = sampleFinaleFrame(st.phaseTime, st.finaleWinner, atkProfile, defProfile).timeScale;
+      st.phaseTime = Math.min(FINALE_DURATION, st.phaseTime + clockDt * scale);
+      poseDt = simDt * scale;
+      sampled = sampleFinaleFrame(st.phaseTime, st.finaleWinner, atkProfile, defProfile);
+      if (!st.finaleTriggeredAudio) {
+        st.finaleTriggeredAudio = true;
+        battleAudio.playArmyCheer(st.finaleWinner === 'attacker', 0.2);
+      }
+    } else {
+      sampled = sampleIdleFrame(totalElapsed, hpRef.current.atk, hpRef.current.def, atkProfile, defProfile);
+    }
+
+    return {sampled, completed, poseDt};
+  }, [attacker, defender, atkProfile, defProfile]);
+
+  const finishClockExchange = useCallback((completed: DuelExchangeEvent | null) => {
+    if (completed) {
+      const st = stateRef.current;
+      st.activeEvent = null;
+      st.plan = null;
+      if (completed.isFinalRound && completed.winnerIfFinal) {
+        st.finaleWinner = completed.winnerIfFinal;
+        st.phase = 'finale';
+        st.finaleTriggeredAudio = false;
+        st.disarmSpawned = false;
+      } else {
+        st.phase = 'idle';
+      }
+      st.phaseTime = 0;
+      callbacksRef.current.onExchangeComplete?.(completed);
+    }
+
+  }, []);
+
+  useEffect(() => {
+    if (!useCels && !webglFailed) return;
+    const canvas = paintedCanvas.current;
+    const render = canvas ? makePaintedDuel(canvas,attacker,defender,terrain,isNight,calm,cityId) : null;
+    let raf=0;
+    let last=performance.now();
+    let time=0;
+    let lastImpact=-10;
+    let nextPaint=0;
+    const tick=(now:number)=>{
+      const dt=Math.min(.08,Math.max(0,(now-last)/1000))*speedRef.current;
+      last=now;
+      time+=dt;
+      const {sampled,completed}=sampleClock(dt,dt,time);
+      const st=stateRef.current;
+      if(st.phase==='exchange' && st.plan){
+        for(const burst of st.plan.bursts){
+          if(st.phaseTime<burst.time || st.firedKeys.has(burst.key)) continue;
+          st.firedKeys.add(burst.key);
+          if(burst.kind!=='whiff'){
+            if(burst.kind==='heavy'||burst.kind==='skill') battleAudio.playHeavyImpact(.21);
+            else battleAudio.playBladeParry(1,.18);
+            lastImpact=time;
+          }
+          if(burst.callout) callbacksRef.current.onCallout?.(burst.callout);
+        }
+      }
+      if(now>=nextPaint){
+        render?.(sampled,time,time-lastImpact);
+        nextPaint=now+(calm?90:1000/30);
+      }
+      finishClockExchange(completed);
+      raf=requestAnimationFrame(tick);
+    };
+    raf=requestAnimationFrame(tick);
+    return ()=>cancelAnimationFrame(raf);
+  },[useCels,webglFailed,sampleClock,finishClockExchange,attacker,defender,terrain,isNight,calm,cityId]);
+
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (useCels || webglFailed || !container) return;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -492,82 +643,8 @@ export function DuelStage3D({
       totalElapsed += simDt;
       hoofSoundCooldown = Math.max(0, hoofSoundCooldown - rawDt);
 
-      // -------------------------------------------------- choreography clock
-      let sampled: SampledDuelFrame;
-      let completed: DuelExchangeEvent | null = null;
-      if (st.phase === 'intro') {
-        st.phaseTime += clockDt;
-        sampled = sampleIntroFrame(st.phaseTime, atkProfile, defProfile);
-        if (st.phaseTime >= INTRO_DURATION) {
-          st.phase = st.finaleWinner ? 'finale' : 'idle';
-          st.phaseTime = 0;
-          callbacksRef.current.onIntroComplete?.();
-        }
-      } else if (st.phase === 'exchange' && st.plan && st.activeEvent) {
-        const plan = st.plan;
-        const ev = st.activeEvent;
-        const scale = sampleExchangeFrame(st.phaseTime, plan, hpRef.current.atk, hpRef.current.def, atkProfile, defProfile).timeScale;
-        st.phaseTime += clockDt * scale;
-        poseDt = simDt * scale;
-        sampled = sampleExchangeFrame(st.phaseTime, plan, hpRef.current.atk, hpRef.current.def, atkProfile, defProfile);
-
-        if (plan.cutIn) {
-          const shouldShow = st.phaseTime >= plan.cutIn.start && st.phaseTime <= plan.cutIn.end;
-          if (shouldShow && !st.cutInActive) {
-            st.cutInActive = true;
-            battleAudio.playBulletTimeWhoosh(0.22);
-            const hero = plan.cutIn.side === 'left' ? attacker : defender;
-            const prof = plan.cutIn.side === 'left' ? atkProfile : defProfile;
-            const chrono = plan.cutIn.kind === 'chrono';
-            callbacksRef.current.onCutInChange?.({
-              side: plan.cutIn.side,
-              heroName: hero.name,
-              skillName: chrono ? { en: 'Chrono-Insight Counter', zh: '穿越者先知破招' } : hero.signatureSkill.name,
-              battleCry: chrono
-                ? { en: 'Your historical flaw is laid bare — strike now!', zh: '史书破绽已尽收眼底——破招！' }
-                : hero.signatureSkill.battleCry,
-              portrait: hero.portrait,
-              accentColor: chrono ? '#38bdf8' : prof.auraColor,
-              kind: plan.cutIn.kind,
-            });
-          } else if (!shouldShow && st.cutInActive) {
-            st.cutInActive = false;
-            callbacksRef.current.onCutInChange?.(null);
-          }
-        }
-
-        for (const cue of plan.swingCues) {
-          if (st.phaseTime >= cue.time && !st.firedKeys.has(cue.key)) {
-            st.firedKeys.add(cue.key);
-            battleAudio.playWeaponSwing(cue.weight, 0.16);
-          }
-        }
-
-        if (!st.hpApplied && st.phaseTime >= plan.hpApplyTime) {
-          st.hpApplied = true;
-          callbacksRef.current.onApplyHp?.(ev.atkHpAfter, ev.defHpAfter);
-        }
-
-        if (st.phaseTime >= plan.duration) {
-          if (st.cutInActive) {
-            st.cutInActive = false;
-            callbacksRef.current.onCutInChange?.(null);
-          }
-          completed = ev;
-        }
-      } else if (st.phase === 'finale' && st.finaleWinner) {
-        const scale = sampleFinaleFrame(st.phaseTime, st.finaleWinner, atkProfile, defProfile).timeScale;
-        st.phaseTime = Math.min(FINALE_DURATION, st.phaseTime + clockDt * scale);
-        poseDt = simDt * scale;
-        sampled = sampleFinaleFrame(st.phaseTime, st.finaleWinner, atkProfile, defProfile);
-        if (!st.finaleTriggeredAudio) {
-          st.finaleTriggeredAudio = true;
-          battleAudio.playArmyCheer(st.finaleWinner === 'attacker', 0.2);
-        }
-      } else {
-        sampled = sampleIdleFrame(totalElapsed, hpRef.current.atk, hpRef.current.def, atkProfile, defProfile);
-      }
-      if (st.debugFrozen) poseDt = rawDt;
+      const {sampled, completed, poseDt: sampleDt} = sampleClock(clockDt, simDt, totalElapsed);
+      poseDt = st.debugFrozen ? rawDt : sampleDt;
 
       // -------------------------------------------------- pose both generals
       const hooves = [
@@ -675,20 +752,7 @@ export function DuelStage3D({
         }
       }
 
-      if (completed) {
-        st.activeEvent = null;
-        st.plan = null;
-        if (completed.isFinalRound && completed.winnerIfFinal) {
-          st.finaleWinner = completed.winnerIfFinal;
-          st.phase = 'finale';
-          st.finaleTriggeredAudio = false;
-          st.disarmSpawned = false;
-        } else {
-          st.phase = 'idle';
-        }
-        st.phaseTime = 0;
-        callbacksRef.current.onExchangeComplete?.(completed);
-      }
+      finishClockExchange(completed);
 
       // -------------------------------------------------- effects
       vfx.updateRibbon(leftRibbon, leftRig.trailBase, leftRig.trailTip, sampled.left.trailIntensity, sampled.left.trailColor, poseDt);
@@ -914,13 +978,18 @@ export function DuelStage3D({
       bag.dispose();
       renderer.dispose();
     };
-  }, [attacker, defender, terrain, isNight, atkProfile, defProfile, qualityTier]);
+  }, [attacker, defender, terrain, isNight, atkProfile, defProfile, qualityTier, visualTheme, useCels, webglFailed, sampleClock, finishClockExchange]);
 
   const stillUrl = getArenaLook(terrain, isNight).panoUrl;
 
+  if (useCels) {
+    return <canvas ref={paintedCanvas} width={1008} height={480} data-painted-duel
+      role="img" aria-label={lang==='zh' ? `${attacker.name.zh}与${defender.name.zh}阵前单挑` : `${attacker.name.en} and ${defender.name.en} in a mounted duel`}
+      className="block w-full aspect-[21/10] rounded-xl border border-stone-400/50" />;
+  }
   if (webglFailed) {
     return (
-      <div className="relative w-full aspect-[21/10] rounded-xl overflow-hidden bg-slate-950 border border-amber-500/30 flex items-center justify-center">
+      <div data-duel-fallback className="relative w-full aspect-[21/10] rounded-xl overflow-hidden bg-slate-950 border border-amber-500/30 flex items-center justify-center">
         <Art
           src={stillUrl}
           alt="Duel Arena"

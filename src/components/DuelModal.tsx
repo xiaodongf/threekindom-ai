@@ -1,3 +1,4 @@
+import { VisualThemeSwitch } from './ui/VisualThemeSwitch.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -32,6 +33,7 @@ import type {
 import { tLoc } from '../i18n/translations.js';
 import { battleAudio } from '../utils/battleAudio.js';
 import { DuelStage3D } from './DuelStage3D.js';
+import './riverInk/battle.css';
 import { HeroAvatar } from './HeroAvatar.js';
 import { classifyDuelMatchup } from './duel/duelChoreography.js';
 import type {
@@ -48,6 +50,7 @@ interface DuelModalProps {
   defender: General;
   terrain?: TerrainType;
   isNight?: boolean;
+  cityId?: string;
   /** Optional demo preview triggers for direct visual inspection */
   demoAction?: DuelStance | 'finale';
   demoTimeSec?: number;
@@ -84,6 +87,7 @@ export function DuelModal({
   defender,
   terrain = 'plains',
   isNight = false,
+  cityId,
   demoAction,
   demoTimeSec,
   onComplete,
@@ -339,7 +343,7 @@ export function DuelModal({
         className="m-auto ink-panel gold-border-glow rounded-2xl w-full overflow-hidden shadow-2xl animate-modal-in relative border border-[#d4a853]/45"
         style={{ maxWidth: 'max(56rem, min(112rem, calc((100vh - 200px) * 2.1 + 2.5rem)))' }}
       >
-        <div className="p-3.5 sm:p-5 space-y-3 bg-gradient-to-b from-[#0d111a] via-[#0b0f17] to-[#080b11]">
+        <div className="duel-paper-shell p-3.5 sm:p-5 space-y-3 bg-gradient-to-b from-[#0d111a] via-[#0b0f17] to-[#080b11]">
           {/* Top Cinema Control Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -373,6 +377,7 @@ export function DuelModal({
               </div>
             </div>
 
+            <VisualThemeSwitch lang={lang} />
             {/* Playback Controls: Auto-Duel, 1x/2x Speed, Mute, Skip */}
             <div className="flex items-center gap-1.5">
               {!finished && (
@@ -436,7 +441,7 @@ export function DuelModal({
           {/* Center 21:10 Real-Time 3D WebGL Cavalry Duel Arena + HUD, Cut-In & Callout Overlays */}
           <div className="relative">
             {/* Fighting-Game Broadcast Dual HP Bar HUD: above the stage on phones, laid over its top edge from md up */}
-            <div className="grid grid-cols-[1fr_auto_1fr] gap-2.5 sm:gap-4 items-center mb-3 md:mb-0 md:absolute md:inset-x-0 md:top-0 md:z-20 md:px-4 md:pt-3 md:pb-10 md:rounded-t-xl md:bg-gradient-to-b md:from-black/80 md:via-black/40 md:to-transparent md:pointer-events-none">
+            <div className="duel-hp-strip grid grid-cols-[1fr_auto_1fr] gap-2.5 sm:gap-4 items-center mb-3 md:mb-0 md:absolute md:inset-x-0 md:top-0 md:z-20 md:px-4 md:pt-3 md:pb-10 md:rounded-t-xl md:bg-gradient-to-b md:from-black/80 md:via-black/40 md:to-transparent md:pointer-events-none">
               {/* Left General (Player) */}
               <div className="flex items-center gap-2.5 min-w-0">
                 <HeroAvatar hero={attacker} size="md" showLevel />
@@ -527,6 +532,7 @@ export function DuelModal({
               defender={defender}
               terrain={terrain}
               isNight={isNight}
+              cityId={cityId}
               lang={lang}
               atkHp={displayAtkHp}
               defHp={displayDefHp}
@@ -609,7 +615,7 @@ export function DuelModal({
             )}
 
             {/* Compact Latest Clash Ticker + Expandable Round Log: below the stage on phones, a caption along its foot from md up */}
-            <div className="mt-3 rounded-xl bg-[#090d14]/95 border border-white/10 px-3 py-2 md:mt-0 md:absolute md:inset-x-0 md:bottom-0 md:z-20 md:rounded-t-none md:rounded-b-xl md:border-0 md:bg-transparent md:bg-gradient-to-t md:from-black/80 md:via-black/45 md:to-transparent md:px-4 md:pt-10 md:pb-2.5 md:pr-52 md:pointer-events-none">
+            <div className="duel-ticker mt-3 rounded-xl bg-[#090d14]/95 border border-white/10 px-3 py-2 md:mt-0 md:absolute md:inset-x-0 md:bottom-0 md:z-20 md:rounded-t-none md:rounded-b-xl md:border-0 md:bg-transparent md:bg-gradient-to-t md:from-black/80 md:via-black/45 md:to-transparent md:px-4 md:pt-10 md:pb-2.5 md:pr-52 md:pointer-events-none">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs md:text-sm text-[#ebe5d5] truncate md:[text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
                   {isAnimating ? (

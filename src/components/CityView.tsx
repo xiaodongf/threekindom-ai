@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Anchor,
   ArrowLeft,
@@ -91,11 +91,14 @@ import type {
 import { EVENT_TEXT, eventLasts } from './cityEventText.js';
 import { FOCUS_TEXT, TASK_DOING, TASK_SKILL } from './governorText.js';
 import { TERRAIN_TEXT, tLoc } from '../i18n/translations.js';
-import { useArtLook } from '../utils/artLook.js';
+import { useArtLook, useVisualTheme } from '../utils/artLook.js';
 import { citySpecOf, type DistrictId } from './city/cityLayout.js';
-import { CityStage3D, type DistrictLabel } from './CityStage3D.js';
+import { PaintedCity } from './city/PaintedCity.js';
+import type { DistrictLabel } from './CityStage3D.js';
 import { HeroAvatar } from './HeroAvatar.js';
 import { Seal } from './ui/Seal.js';
+
+const CityStage3D = lazy(() => import('./CityStage3D.js').then(module => ({ default: module.CityStage3D })));
 
 interface CityViewProps {
   state: GameState;
@@ -209,6 +212,8 @@ export function CityView({
 }: CityViewProps) {
   const zh = lang === 'zh';
   const look = useArtLook();
+  const painted = useVisualTheme() === 'river-ink';
+  const [webglFailed, setWebglFailed] = useState(false);
   const [district, setDistrict] = useState<DistrictId | null>(initialDistrict);
   const city = state.cities[cityId] as City | undefined;
 
@@ -1089,19 +1094,23 @@ export function CityView({
   };
 
   return (
-    <div className="anim-city-in absolute inset-0 z-30 overflow-hidden bg-slate-950">
-      <CityStage3D
-        spec={spec}
-        selected={district}
-        insetRight={PANEL_WIDTH + 12}
-        labels={labels}
-        onSelect={setDistrict}
-        onLeave={onExit}
-        onFailed={onExit}
-      />
+    <div className={`anim-city-in absolute inset-0 z-30 overflow-hidden bg-slate-950 ${painted || webglFailed ? 'river-city-view' : ''}`}>
+      {painted || webglFailed ? (
+        <PaintedCity spec={spec} selected={district} labels={labels} onSelect={setDistrict} />
+      ) : <Suspense fallback={null}>
+        <CityStage3D
+          spec={spec}
+          selected={district}
+          insetRight={PANEL_WIDTH + 12}
+          labels={labels}
+          onSelect={setDistrict}
+          onLeave={onExit}
+          onFailed={() => setWebglFailed(true)}
+        />
+      </Suspense>}
 
       {/* Where you are, and the way back */}
-      <div className="absolute left-3 top-3 z-10 flex items-start gap-2">
+      <div className="city-overview-heading absolute left-3 top-3 z-10 flex items-start gap-2">
         <button
           type="button"
           onClick={onExit}
@@ -1111,7 +1120,7 @@ export function CityView({
           <ArrowLeft className="w-4 h-4" />
           {zh ? '地图' : 'Map'}
         </button>
-        <div className="ink-panel rounded-md pl-2.5 pr-3.5 py-2 flex items-center gap-3">
+        <div className="city-overview-summary ink-panel rounded-md pl-2.5 pr-3.5 py-2 flex items-center gap-3">
           <Seal char={city.name.zh.slice(0, 2)} size={38} color={ownerColor} />
           <div className="leading-tight">
             <div className="flex items-baseline gap-2">
@@ -1418,11 +1427,11 @@ export function CityView({
         </aside>
       )}
 
-      <div className="pointer-events-none absolute left-3 bottom-3 z-10 text-[11px] text-slate-200/85 bg-slate-950/75 px-3 py-1 rounded-full border border-amber-400/25">
+      {!painted && !webglFailed && <div className="pointer-events-none absolute left-3 bottom-3 z-10 text-[11px] text-slate-200/85 bg-slate-950/75 px-3 py-1 rounded-full border border-amber-400/25">
         {zh
           ? '点选城中一处以理事 · 拖拽转视 · 右键拖拽平移 · 滚轮缩放，拉远至尽头即回地图'
           : 'Click a part of the city to manage it · Drag to turn · Right-drag to move · Scroll to zoom; pull all the way back to return to the map'}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { FactionId, General, TerrainType } from '../../game/types.js';
-import { isMythLook } from '../../utils/artLook.js';
+import { getVisualTheme, isMythLook } from '../../utils/artLook.js';
 import { FACTION_CLOTH } from '../../utils/factionPalette.js';
 import { SOLDIER_KITS, createFigureCrowd, figureTint, type FigureCrowd } from '../gfx/figures.js';
 import { buildCamp, type Camp } from '../gfx/camp.js';
@@ -166,6 +166,21 @@ function mythLook(base: BaseLook, terrain: TerrainType, isNight: boolean): Arena
 
 export function getArenaLook(terrain: TerrainType, isNight: boolean): ArenaLook {
   const base = baseArenaLook(terrain, isNight);
+  if (getVisualTheme() === 'river-ink') {
+    const daylight = !isNight;
+    return {
+      ...base,
+      panoUrl: daylight && terrain==='river' ? '/art/river-ink/battle/riverbank.webp' : base.panoUrl,
+      panoTint: daylight ? [1,.98,.91] : [.90,.94,1], mist: daylight ? .15 : .35,
+      mistColor: daylight ? '#d8e2d3' : '#88929f', armyIron: .12,
+      ...(daylight ? {
+        skyStops: ['#548dac','#a8cfd1','#eee0bc'] as [string,string,string],
+        hemiSky:'#c6dfd7',hemiGround:'#b09a74',groundInner:'#bea879',groundOuter:'#8d9877',
+        fog:'#d1d8bd',fogDensity:.013,sunColor:'#fff0c7',sunIntensity:2.35,
+        hemiIntensity:1.3,exposure:1.03,
+      } : {}),
+    };
+  }
   if (isMythLook()) return mythLook(base, terrain, isNight);
   return { ...base, panoTint: [1, 1, 1], mist: 0, mistColor: '#ffffff', armyIron: 0 };
 }

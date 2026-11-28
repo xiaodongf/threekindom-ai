@@ -228,6 +228,7 @@ export function createNewGame(
   );
 
   return {
+    campaignId: introEntry.id,
     turn: 1,
     year: 214,
     season: 'spring',

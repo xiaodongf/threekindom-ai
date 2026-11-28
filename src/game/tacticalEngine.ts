@@ -1149,8 +1149,11 @@ export function getTileMoveCost(
 
 export function getReachableTiles(
   state: TacticalBattleState,
-  unit: TacticalUnit
+  unit: TacticalUnit,
+  /** Optional predecessor map for drawing the same legal, least-cost route on the board. */
+  predecessors?: Map<string, GridCoord>
 ): GridCoord[] {
+  predecessors?.clear();
   if (unit.defeated || unit.hasMoved) return [];
   const maxMove = getUnitEffectiveMove(unit);
   const visited = new Map<string, number>();
@@ -1187,6 +1190,7 @@ export function getReachableTiles(
       const key = `${nr},${nc}`;
       if (visited.has(key) && visited.get(key)! <= nextDist) continue;
       visited.set(key, nextDist);
+      predecessors?.set(key, { row: cur.row, col: cur.col });
 
       // Can only stop on an unoccupied tile (or hidden enemy tile won't be stopped on)
       if (!occupant) {

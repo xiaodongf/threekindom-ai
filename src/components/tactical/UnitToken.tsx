@@ -72,6 +72,7 @@ interface UnitTokenProps {
   lang: Language;
   ally: boolean;
   spent: boolean;
+  riverInk?: boolean;
   /** 'lunge' while striking, 'hit' while being struck; direction is the unit vector of the blow. */
   motion?: { kind: 'lunge' | 'hit'; dx: number; dy: number; key: string } | null;
   previewRatio?: number | null;
@@ -85,11 +86,16 @@ const SQUAD_PORTRAIT: Record<TacticalUnit['unitClass'], string> = {
   naval: '/portraits/unit_naval.jpg',
 };
 
+export function tacticalPortrait(unit: TacticalUnit, riverInk: boolean): string {
+  if (riverInk && unit.heroId === 'chengpu') return '/art/river-ink/tactical/chengpu.webp';
+  return unit.portrait || SQUAD_PORTRAIT[unit.unitClass];
+}
+
 /**
  * A squad on the board: its general (or squad captain) as a bust on a plinth in the realm's colour,
  * a clear troop-type glyph, a pennant whose droop is the squad's morale, and its strength as a bar.
  */
-export function UnitToken({ unit, lang, ally, spent, motion, previewRatio, previewLoss }: UnitTokenProps) {
+export function UnitToken({ unit, lang, ally, spent, riverInk = false, motion, previewRatio, previewLoss }: UnitTokenProps) {
   const look = FACTION_TOKEN[unit.faction];
   const morale = unit.morale >= 60 ? 'steady' : unit.morale >= 30 ? 'wavering' : 'breaking';
   const pennant = morale === 'steady' ? '#5c9f6e' : morale === 'wavering' ? '#e0b53a' : '#d4614c';
@@ -101,8 +107,11 @@ export function UnitToken({ unit, lang, ally, spent, motion, previewRatio, previ
         : unit.unitClass === 'cavalry'
           ? Wind
           : Shield;
-  const style = (motion ? { '--lx': motion.dx, '--ly': motion.dy } : {}) as CSSProperties;
-  const portraitSrc = unit.portrait || SQUAD_PORTRAIT[unit.unitClass];
+  const style = {
+    '--token-ink': look.plinth,
+    ...(motion ? { '--lx': motion.dx, '--ly': motion.dy } : {}),
+  } as CSSProperties;
+  const portraitSrc = tacticalPortrait(unit, riverInk);
 
   return (
     <div
@@ -132,7 +141,7 @@ export function UnitToken({ unit, lang, ally, spent, motion, previewRatio, previ
 
         {/* Bust — square 1:1 framing keeps full helmet headroom and guarantees vertical fit inside 1/8th cell */}
         <div
-          className="relative w-full aspect-square overflow-hidden border-2 shadow-[0_4px_9px_rgba(0,0,0,0.82)] bg-[#14110d]"
+          className="token-bust relative w-full aspect-square overflow-hidden border-2 shadow-[0_4px_9px_rgba(0,0,0,0.82)] bg-[#14110d]"
           style={{ borderColor: look.rim, borderRadius: '44% 44% 12% 12% / 40% 40% 10% 10%' }}
         >
           <Art
@@ -141,7 +150,7 @@ export function UnitToken({ unit, lang, ally, spent, motion, previewRatio, previ
             alt={tLoc(unit.name, lang)}
             className="w-full h-full object-cover object-top"
           />
-          {!unit.portrait && (
+          {(riverInk || !unit.portrait) && (
             <span
               className="absolute bottom-0 left-0 px-1 py-px text-[8px] leading-none font-brush text-slate-50 border-t border-r border-black/60"
               style={{ background: `${look.plinth}e6` }}
@@ -153,7 +162,7 @@ export function UnitToken({ unit, lang, ally, spent, motion, previewRatio, previ
 
         {/* Plinth */}
         <div
-          className="relative -mt-[10%] w-[124%] h-[7px] rounded-[50%] border border-black/70 shadow-[0_3px_5px_rgba(0,0,0,0.75)]"
+          className="token-plinth relative -mt-[10%] w-[124%] h-[7px] rounded-[50%] border border-black/70 shadow-[0_3px_5px_rgba(0,0,0,0.75)]"
           style={{ background: `linear-gradient(180deg, ${look.rim}, ${look.plinth})` }}
         />
 
@@ -174,7 +183,7 @@ export function UnitToken({ unit, lang, ally, spent, motion, previewRatio, previ
 
       <div className="w-[84%] mt-[2px] space-y-[1.5px]">
         <DrainBar ratio={unit.troops / Math.max(1, unit.maxTroops)} ally={ally} preview={previewRatio} />
-        <div className="text-[8.5px] leading-[1.15] font-bold text-slate-50 text-center truncate bg-black/75 px-0.5 rounded-[1px]">
+        <div className="token-name text-[8.5px] leading-[1.15] font-bold text-slate-50 text-center truncate bg-black/75 px-0.5 rounded-[1px]">
           {tLoc(unit.name, lang)}
         </div>
       </div>

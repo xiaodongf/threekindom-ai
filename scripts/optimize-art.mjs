@@ -1,7 +1,7 @@
 // Converts the painted JPGs in public/ to AVIF and writes 256px thumbnails for art that is mostly
 // shown small (portraits, terrain tiles). The JPGs stay in place as the fallback for browsers
 // without AVIF. Re-run after adding or replacing art:  npm run optimize:art
-import { readdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -20,6 +20,39 @@ async function isStale(src, out) {
   } catch {
     return true;
   }
+}
+
+// Art masters mirror the scene directories in public/art/river-ink. Keep alpha on cutouts.
+async function packageRiverArt(input, destination, relative = '') {
+  for (const entry of await readdir(path.join(input, relative), { withFileTypes: true })) {
+    const name = path.join(relative, entry.name);
+    if (entry.isDirectory()) {
+      await packageRiverArt(input, destination, name);
+      continue;
+    }
+    if (!entry.isFile() || !/\.(?:png|jpg|jpeg)$/i.test(name)) continue;
+    const src = path.join(input, name);
+    const stem = name.slice(0, -path.extname(name).length);
+    const outputs = stem === 'cover'
+      ? [['cover', 1450, 86], ['cover-small', 680, 81], ['cover-thumb', 148, 74]]
+      : [[stem, undefined, 84]];
+    for (const [base, width, quality] of outputs) {
+      const out = path.join(destination, base + '.webp');
+      if (!await isStale(src, out)) continue;
+      await mkdir(path.dirname(out), { recursive: true });
+      const img = sharp(src);
+      if (base === 'cover-thumb') img.resize(148, 78, { fit: 'cover' });
+      else if (width) img.resize({ width, withoutEnlargement: true });
+      await img.webp({ quality, alphaQuality: 100 }).toFile(out);
+      console.log(path.relative(root, out));
+    }
+  }
+}
+
+if (process.argv[2] === '--river-source') {
+  if (!process.argv[3]) throw new Error('Supply the directory of scene art masters.');
+  await packageRiverArt(path.resolve(process.argv[3]), path.join(root, 'art', 'river-ink'));
+  process.exit(0);
 }
 
 let before = 0;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Castle,
@@ -19,10 +19,9 @@ import { AuthModal } from './components/AuthModal.js';
 import { BattleReportModal } from './components/BattleModal.js';
 import { ChronicleLog } from './components/ChronicleLog.js';
 import { CityPanel } from './components/CityPanel.js';
-import { CityView } from './components/CityView.js';
 import { DISTRICT_ORDER, type DistrictId } from './components/city/cityLayout.js';
 import { DiplomacyPanel } from './components/DiplomacyPanel.js';
-import { DuelModal } from './components/DuelModal.js';
+import { fleetSaveContext, restoreFleetSaveContext } from './components/riverInk/riverEncounter.js';
 import { FactionSelect } from './components/FactionSelect.js';
 import { HeroEventModal } from './components/HeroEventModal.js';
 import { HeroRecruitModal } from './components/HeroRecruitModal.js';
@@ -36,15 +35,14 @@ import {
 import { MultiplayerModal } from './components/MultiplayerModal.js';
 import { SaveLoadModal } from './components/SaveLoadModal.js';
 import { SettingsModal } from './components/SettingsModal.js';
-import { StrategyMap, type ActiveMapMarch } from './components/StrategyMap.js';
-import { TacticalBattleModal } from './components/TacticalBattleModal.js';
+import type { ActiveMapMarch } from './components/StrategyMap.js';
 import { TechLabPanel } from './components/TechLabPanel.js';
 import { ProvinceRegister } from './components/ProvinceRegister.js';
 import { RealmTable } from './components/RealmTable.js';
 import { ReinforceModal } from './components/ReinforceModal.js';
 import { TopBar } from './components/TopBar.js';
 import { SeasonBanner } from './components/ui/SeasonBanner.js';
-import { WarSceneModal, type WarSceneConfig } from './components/WarSceneModal.js';
+import type { WarSceneConfig } from './components/WarSceneModal.js';
 import { rivalOrdersForRealmSize } from './game/data.js';
 import {
   advanceSeason,
@@ -138,6 +136,12 @@ import {
   type MultiplayerRoomSummary,
 } from './services/persistenceClient.js';
 import { battleAudio } from './utils/battleAudio.js';
+
+const StrategyMap = lazy(() => import('./components/StrategyMap.js').then(module => ({ default: module.StrategyMap })));
+const WarSceneModal = lazy(() => import('./components/WarSceneModal.js').then(module => ({ default: module.WarSceneModal })));
+const CityView = lazy(() => import('./components/CityView.js').then(module => ({ default: module.CityView })));
+const DuelModal = lazy(() => import('./components/DuelModal.js').then(module => ({ default: module.DuelModal })));
+const TacticalBattleModal = lazy(() => import('./components/TacticalBattleModal.js').then(module => ({ default: module.TacticalBattleModal })));
 
 type RightTab = 'city' | 'heroes' | 'tech' | 'advisor' | 'diplomacy' | 'chronicle';
 
@@ -356,7 +360,7 @@ function isPreviewQueryActive(): boolean {
     p.get('demoDuel') === '1' ||
     p.get('demoWar') === '1' ||
     p.get('demoMarch') === '1' ||
-    p.get('demoTactical') === '1'
+    ['1', 'jiangling'].includes(p.get('demoTactical') || '')
   );
 }
 
@@ -538,6 +542,11 @@ export default function App() {
   const mpVersionRef = useRef<number>(0);
   const mpCommitChainRef = useRef<Promise<void>>(Promise.resolve());
   const liveTacticalBattleRef = useRef<TacticalBattleState | undefined>(undefined);
+  const recordTacticalState = useCallback((battle: TacticalBattleState) => {
+    if (liveTacticalBattleRef.current === battle) return;
+    liveTacticalBattleRef.current = battle;
+    setBattleStateNonce((n) => n + 1);
+  }, []);
   const suppressAutosaveRef = useRef<boolean>(false);
 
   const [providers, setProviders] = useState<AIProviderStatus[]>(DEFAULT_PROVIDERS);
@@ -681,7 +690,7 @@ export default function App() {
         payload: {
           actionType: 'assault',
           fromCityId: 'jiangling',
-          toCityId: 'xiangyang',
+          toCityId: params.get('duelCity') === 'jiangling' ? 'jiangling' : 'xiangyang',
           troops: 10000,
           tactic: 'assault',
           generalId: gameState.generals[atkId] ? atkId : 'guanyu',
@@ -694,6 +703,25 @@ export default function App() {
         demoTimeSec: Number.isFinite(demoTime) && demoTime > 0 ? demoTime : undefined,
         demoTerrain: duelTerrain,
         demoNight: params.get('demoNight') === '1',
+      });
+      return;
+    }
+
+    if (demoTactical === 'jiangling' && !activeTactical) {
+      setActiveTactical({
+        config: {
+          id: 'demo-tactical-jiangling',
+          fromCityId: 'jiangxia',
+          toCityId: 'jiangling',
+          attackerFaction: 'wu',
+          defenderFaction: 'shu',
+          playerSide: 'attacker',
+          primaryTroops: 6000,
+          tactic: 'assault',
+          attackerGeneralId: 'chengpu',
+          isRiverStrike: true,
+          consumeAP: false,
+        },
       });
       return;
     }
@@ -736,32 +764,33 @@ export default function App() {
       return;
     }
 
-    if ((demoWar === '1' || demoMarch === '1') && warQueue.length === 0) {
-      const atkHero = gameState.generals.guanyu || Object.values(gameState.generals)[0];
-      const defHero = gameState.generals.xiahoudun || Object.values(gameState.generals)[1];
+    if ((demoWar === '1' || demoWar === 'jiangling' || demoMarch === '1') && warQueue.length === 0) {
+      const jiangling = demoWar === 'jiangling';
+      const atkHero = (jiangling ? gameState.generals.chengpu : gameState.generals.guanyu) || Object.values(gameState.generals)[0];
+      const defHero = (jiangling ? gameState.generals.guanyu : gameState.generals.xiahoudun) || Object.values(gameState.generals)[1];
       const sampleBattle: BattleReport = {
         id: 'demo-battle',
         turn: gameState.turn,
-        attackerFaction: 'shu',
-        defenderFaction: 'wei',
-        fromCityId: demoTerrain === 'plains' ? 'xiangyang' : 'jiangling',
-        toCityId: demoTerrain === 'plains' ? 'wan' : 'xiangyang',
+        attackerFaction: jiangling ? 'wu' : 'shu',
+        defenderFaction: jiangling ? 'shu' : 'wei',
+        fromCityId: jiangling ? 'jiangxia' : demoTerrain === 'plains' ? 'xiangyang' : 'jiangling',
+        toCityId: jiangling ? 'jiangling' : demoTerrain === 'plains' ? 'wan' : 'xiangyang',
         attackerGeneralId: atkHero?.id,
         defenderGeneralId: defHero?.id,
-        tactic: 'fire',
-        skillTriggered: atkHero?.signatureSkill.name,
+        tactic: jiangling ? 'assault' : 'fire',
+        skillTriggered: jiangling ? undefined : atkHero?.signatureSkill.name,
         attackerStartTroops: 14500,
         defenderStartTroops: 11200,
         attackerLosses: 2350,
         defenderLosses: 6840,
         captured: true,
-        narrative: {
+        narrative: jiangling ? { en: 'Cheng Pu’s Wu fleet met the Shu ships outside Jiangling.', zh: '程普率吴军水师与蜀军战船会于江陵城外。' } : {
           en: 'Guan Yu led a Joint Pincer & Black Powder assault, shattering Wei ramparts and seizing the stronghold!',
           zh: '关羽统领多路合围大军携黑火药震天雷猛攻敌城，一举击溃魏军防线、夺下战略重镇！',
         },
       };
       // Shu is lent the cities the previewed route starts from
-      const lentIds = demoTerrain === 'plains' ? ['xiangyang'] : ['shangyong'];
+      const lentIds = jiangling ? [] : demoTerrain === 'plains' ? ['xiangyang'] : ['shangyong'];
       const demoState: GameState = {
         ...gameState,
         cities: {
@@ -776,7 +805,8 @@ export default function App() {
         },
       };
       const item = buildBattleWarItem(demoState, sampleBattle, {
-        pincerFromCityId: demoTerrain === 'plains' ? undefined : 'shangyong',
+        pincerFromCityId: jiangling || demoTerrain === 'plains' ? undefined : 'shangyong',
+        isRiverStrike: jiangling, isPlayerDefending: jiangling,
       });
       setDemoElapsed(Number.isFinite(demoTime) && demoTime > 0 ? demoTime : 0);
       setWarQueue([item]);
@@ -935,7 +965,7 @@ export default function App() {
       const envelope = buildSaveEnvelope(
         slotId,
         gameState,
-        { selectedCityId, activeTab, sheetOpen },
+        { selectedCityId, activeTab, sheetOpen, ...fleetSaveContext(gameState, currentUser.id) },
         {
           label: customLabel,
           session: buildCurrentMidSession(),
@@ -1081,6 +1111,7 @@ export default function App() {
   }
 
   function restoreFromEnvelope(envelope: SaveEnvelopeV1) {
+    restoreFleetSaveContext(envelope.state, currentUser?.id ?? 'local', envelope.ui.fleetIntroViewer);
     suppressAutosaveRef.current = true;
     setActiveMpRoom(null);
     mpVersionRef.current = 0;
@@ -1896,7 +1927,7 @@ export default function App() {
                   const env = buildSaveEnvelope(
                     'slot-1',
                     gameState,
-                    { selectedCityId, activeTab, sheetOpen },
+                    { selectedCityId, activeTab, sheetOpen, ...fleetSaveContext(gameState, currentUser.id) },
                     { session: buildCurrentMidSession() }
                   );
                   triggerSaveFileDownload(env);
@@ -2041,76 +2072,80 @@ export default function App() {
       <main className="relative flex-1 min-h-0 flex">
         {/* The campaign table: the map owns the screen */}
         <div className="relative z-0 flex-1 min-w-0 min-h-0">
-          <StrategyMap
-            state={gameState}
-            lang={lang}
-            selectedCityId={selectedCityId}
-            attackMode={attackMode && canIssueOrders}
-            activeMapMarch={
-              tacticalMarch?.march ??
-              (warStage === 'march' ? activeWarItem?.march ?? null : null)
-            }
-            onToggleAttackMode={() => {
-              if (!canIssueOrders) return;
-              setAttackMode((v) => !v);
-            }}
-            onSelectCity={handleSelectCity}
-            onQuickTargetEnemy={(targetCityId) => {
-              if (!canIssueOrders) return;
-              setSelectedCityId(targetCityId);
-              setPendingMilitary({ targetCityId });
-              setAttackMode(false);
-            }}
-            onInspectHero={handleInspectHero}
-            onEnterCity={enterCity}
-            diveCityId={cityViewId}
-            previewRoute={orderRoute ? { ...orderRoute, coverRightPx: 600 } : null}
-            paused={
-              cityViewCovers ||
-              Boolean(activeDuel) ||
-              Boolean(activeTactical) ||
-              (warStage !== 'idle' && warStage !== 'march')
-            }
-          />
-
-          {cityViewId && gameState.cities[cityViewId] && (
-            <CityView
+          <Suspense fallback={null}>
+            <StrategyMap
               state={gameState}
               lang={lang}
-              cityId={cityViewId}
-              canIssueOrders={canIssueOrders}
-              initialDistrict={demoDistrict}
-              onExit={() => setCityViewId(null)}
-              onChangeCity={(cid) => {
-                setSelectedCityId(cid);
-                setCityViewId(cid);
-              }}
-              onDomesticOrder={issueDomesticOrder}
-              onAppointGovernor={appointGovernor}
-              onSetFocus={setGovernorFocus}
-              onFortify={(cid) => {
+              selectedCityId={selectedCityId}
+              attackMode={attackMode && canIssueOrders}
+              activeMapMarch={
+                tacticalMarch?.march ??
+                (warStage === 'march' ? activeWarItem?.march ?? null : null)
+              }
+              onToggleAttackMode={() => {
                 if (!canIssueOrders) return;
-                commitCampaignState(performFortifyCity(gameState, gameState.playerFaction, cid, true));
+                setAttackMode((v) => !v);
               }}
-              onRecruit={(cid) => {
+              onSelectCity={handleSelectCity}
+              onQuickTargetEnemy={(targetCityId) => {
                 if (!canIssueOrders) return;
-                commitCampaignState(performRecruitTroops(gameState, gameState.playerFaction, cid, true));
-              }}
-              onReinforce={handleReinforce}
-              onOpenMilitary={(targetCityId, fromCityId, action) => {
-                if (!canIssueOrders) return;
-                setPendingMilitary({ targetCityId, fromCityId, action });
+                setSelectedCityId(targetCityId);
+                setPendingMilitary({ targetCityId });
+                setAttackMode(false);
               }}
               onInspectHero={handleInspectHero}
-              onRecruitWanderingHero={(heroId) => {
-                if (!canIssueOrders) return;
-                setHeroEncounter({ heroId, mode: 'recruit' });
-              }}
-              onSummonOfficer={summonOfficer}
-              onMendBreach={mendBreach}
-              onResolveCrisis={resolveCrisis}
-              onCharterSpecialty={charterSpecialty}
+              onEnterCity={enterCity}
+              diveCityId={cityViewId}
+              previewRoute={orderRoute ? { ...orderRoute, coverRightPx: 600 } : null}
+              paused={
+                cityViewCovers ||
+                Boolean(activeDuel) ||
+                Boolean(activeTactical) ||
+                (warStage !== 'idle' && warStage !== 'march')
+              }
             />
+          </Suspense>
+
+          {cityViewId && gameState.cities[cityViewId] && (
+            <Suspense fallback={null}>
+              <CityView
+                state={gameState}
+                lang={lang}
+                cityId={cityViewId}
+                canIssueOrders={canIssueOrders}
+                initialDistrict={demoDistrict}
+                onExit={() => setCityViewId(null)}
+                onChangeCity={(cid) => {
+                  setSelectedCityId(cid);
+                  setCityViewId(cid);
+                }}
+                onDomesticOrder={issueDomesticOrder}
+                onAppointGovernor={appointGovernor}
+                onSetFocus={setGovernorFocus}
+                onFortify={(cid) => {
+                  if (!canIssueOrders) return;
+                  commitCampaignState(performFortifyCity(gameState, gameState.playerFaction, cid, true));
+                }}
+                onRecruit={(cid) => {
+                  if (!canIssueOrders) return;
+                  commitCampaignState(performRecruitTroops(gameState, gameState.playerFaction, cid, true));
+                }}
+                onReinforce={handleReinforce}
+                onOpenMilitary={(targetCityId, fromCityId, action) => {
+                  if (!canIssueOrders) return;
+                  setPendingMilitary({ targetCityId, fromCityId, action });
+                }}
+                onInspectHero={handleInspectHero}
+                onRecruitWanderingHero={(heroId) => {
+                  if (!canIssueOrders) return;
+                  setHeroEncounter({ heroId, mode: 'recruit' });
+                }}
+                onSummonOfficer={summonOfficer}
+                onMendBreach={mendBreach}
+                onResolveCrisis={resolveCrisis}
+                onCharterSpecialty={charterSpecialty}
+              />
+            </Suspense>
           )}
 
           {gameState.chronicle[0] && (
@@ -2319,25 +2354,28 @@ export default function App() {
 
       {/* Interactive 3-Round Real-Time 3D Cavalry Hero Duel Modal */}
       {activeDuel && duelAttacker && duelDefender && (
-        <DuelModal
-          state={gameState}
-          lang={lang}
-          attacker={duelAttacker}
-          defender={duelDefender}
-          terrain={
-            activeDuel.demoTerrain ??
-            gameState.cities[activeDuel.payload.toCityId]?.terrain ??
-            'plains'
-          }
-          isNight={
-            activeDuel.demoNight ?? activeDuel.payload.actionType === 'raid'
-          }
-          demoAction={activeDuel.demoAction}
-          demoTimeSec={activeDuel.demoTimeSec}
-          onComplete={(duelResult) =>
-            executeAssaultWithOptionalDuel(activeDuel.payload, duelResult)
-          }
-        />
+        <Suspense fallback={null}>
+          <DuelModal
+            state={gameState}
+            lang={lang}
+            attacker={duelAttacker}
+            defender={duelDefender}
+            cityId={activeDuel.payload.toCityId}
+            terrain={
+              activeDuel.demoTerrain ??
+              gameState.cities[activeDuel.payload.toCityId]?.terrain ??
+              'plains'
+            }
+            isNight={
+              activeDuel.demoNight ?? activeDuel.payload.actionType === 'raid'
+            }
+            demoAction={activeDuel.demoAction}
+            demoTimeSec={activeDuel.demoTimeSec}
+            onComplete={(duelResult) =>
+              executeAssaultWithOptionalDuel(activeDuel.payload, duelResult)
+            }
+          />
+        </Suspense>
       )}
 
       {/* Incoming Enemy Assault Defense Choice Modal (Direct 8x8 Grid vs AI Default) */}
@@ -2405,26 +2443,25 @@ export default function App() {
 
       {/* Direct 8x8 Tactical Grid Battle Modal (The Art of War Edition) */}
       {activeTactical && (
-        <TacticalBattleModal
-          gameState={gameState}
-          config={activeTactical.config}
-          lang={lang}
-          demoPreset={demoTacticalPreset}
-          initialBattleState={activeTactical.initialBattleState}
-          onBattleStateChange={(b) => {
-            liveTacticalBattleRef.current = b;
-            setBattleStateNonce((n) => n + 1);
-          }}
-          onSaveAndExit={
-            !activeMpRoom
-              ? (b) => {
-                  liveTacticalBattleRef.current = b;
-                  void handleReturnToTitle();
-                }
-              : undefined
-          }
-          onComplete={handleTacticalBattleCompleted}
-        />
+        <Suspense fallback={null}>
+          <TacticalBattleModal
+            gameState={gameState}
+            config={activeTactical.config}
+            lang={lang}
+            demoPreset={demoTacticalPreset}
+            initialBattleState={activeTactical.initialBattleState}
+            onBattleStateChange={recordTacticalState}
+            onSaveAndExit={
+              !activeMpRoom
+                ? (b) => {
+                    liveTacticalBattleRef.current = b;
+                    void handleReturnToTitle();
+                  }
+                : undefined
+            }
+            onComplete={handleTacticalBattleCompleted}
+          />
+        </Suspense>
       )}
 
       {/* Post-Tactical-Grid Battle Report + Prisoner Fate Modal */}
@@ -2447,14 +2484,19 @@ export default function App() {
 
       {/* Stage 2: 60fps HTML5 Canvas 2.5D War Scene Theater Modal (AI Default Mode) */}
       {warStage === 'theater' && activeWarItem && (
-        <WarSceneModal
-          scene={activeWarItem.scene}
-          state={gameState}
-          lang={lang}
-          queueBadge={queueBadge}
-          initialElapsed={demoElapsed}
-          onFinish={handleWarTheaterFinish}
-        />
+        <Suspense fallback={null}>
+          <WarSceneModal
+            key={activeWarItem.scene.id}
+            viewerId={currentUser?.id}
+            onFleetIntroductionSeen={() => setBattleStateNonce((n) => n + 1)}
+            scene={activeWarItem.scene}
+            state={gameState}
+            lang={lang}
+            queueBadge={queueBadge}
+            initialElapsed={demoElapsed}
+            onFinish={handleWarTheaterFinish}
+          />
+        </Suspense>
       )}
 
       {/* Stage 3a: Special Military Operation Report Modal (Night Raid / Bombard / Discord) */}

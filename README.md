@@ -47,6 +47,12 @@ npm run dev
 
 Open **http://localhost:5173** in your browser.
 
+### Visual themes
+
+Choose **Classic** or **River & Ink** on the front page or in Settings. Classic remembers its Dark myth or Classic ink palette. Its front page opens on Yang Shen's *Linjiang xian* inscribed over the key painting, with the three lords below; `?cover=scrolls` shows the earlier three-scroll page. River & Ink uses the painted Yangtze cover, campaign atlas, city districts, battle theater, duels and tactical board. Both themes use the same campaigns and saves. The first painted fleet encounter in a campaign plays the 11.5-second cinematic. Later fleet encounters take 5.4 seconds at normal speed.
+
+For the playable Jiangling comparison, open `/?faction=wu&demoTactical=jiangling` and use the board's theme selector. For the Shu–Wu fleets, open `/?faction=shu&demoWar=jiangling&theme=river-ink`.
+
 ---
 
 ## Scripts
@@ -77,6 +83,9 @@ Address parameters for looking at one thing at a time (nothing is saved):
 | Parameter | Effect |
 | --- | --- |
 | `?look=myth` / `?look=classic` | Preview an art style |
+| `?theme=classic` / `?theme=river-ink` | Preview a visual theme without saving it |
 | `?quality=low` / `medium` / `high` | Preview a graphics-quality tier (the saved choice is in Settings) |
 | `?tone=aces` / `agx` / `neutral` | Preview a tone-mapping curve (ACES is what ships) |
 | `?fxOff=env,fog,ao,contact` | Switch off ambient sky light, height fog, baked occlusion or contact shadows |
+
+`npm run capture -- --label themes --themes classic,river-ink` captures the two covers, atlases, Jiangling cities, tactical boards, mounted duels and fleet encounters. Use `--timing` or `--motion` to compare their rendering. To package new painted artwork, run `npm run optimize:art -- --river-source <master-directory>` with PNG or JPEG masters organized by scene. The resulting WebP files preserve sprite transparency.

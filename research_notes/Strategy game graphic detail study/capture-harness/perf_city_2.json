@@ -1,0 +1,1 @@
+{"url": "http://localhost:5173/?faction=shu&lang=en&demoCity=chengdu&cityDebug=1", "port": 9406, "dpr": 2, "uncapped": true, "steps": [{"wait": 9000}, {"eval": "(()=>{const c=[...document.querySelectorAll('canvas')].map(c=>[c.width,c.height]); return {dpr:devicePixelRatio,c, gl:window.__glStats()}})()", "log": "perf city dpr2"}]}

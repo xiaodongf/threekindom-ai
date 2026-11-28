@@ -1,0 +1,47 @@
+/* The campaign sheets use ink on paper, including the expanded officer dossier. */
+:root[data-theme='river-ink'] main > aside.ink-panel {
+  --color-emerald-400: #28643f;
+  --color-rose-400: #994738;
+  --color-cyan-400: #35707b;
+}
+:root[data-theme='river-ink'] main > aside.ink-panel [class*='bg-[#1c1813]'] {
+  background-color: #f8f5e8;
+}
+:root[data-theme='river-ink'] main > aside.ink-panel [class~='bg-black/35'] {
+  background-color: #e4e8d9;
+}
+:root[data-theme='river-ink'] main > aside.ink-panel [class*='bg-sky-950/'] {
+  background-color: #e0e8e3;
+}
+:root[data-theme='river-ink'] main > aside.ink-panel [class*='text-[#dbeafe]'],
+:root[data-theme='river-ink'] main > aside.ink-panel [class*='text-[#e4ddcc]'] {
+  color: #304e47;
+}
+
+/* Portrait captions sit over a dark painted vignette. Keep their lettering pale. */
+:root[data-theme='river-ink'] main > aside.ink-panel .h-72 .font-brush {
+  color: #fff7df;
+}
+:root[data-theme='river-ink'] main > aside.ink-panel .h-72 [class*='text-amber-'] {
+  color: #f9df9f;
+}
+:root[data-theme='river-ink'] main > aside.ink-panel .h-24 .bg-gradient-to-t {
+  background-image: linear-gradient(to top, #122b27ed, #122b273d 58%, transparent);
+}
+:root[data-theme='river-ink'] main > aside.ink-panel [class~='bg-cyan-500/20'][class~='text-white'] {
+  color: #1d4849;
+}
+
+/* Archive slots are rendered in a separate dialog, outside the campaign sheet. */
+:root[data-theme='river-ink'] .ink-panel:has(input[type='file'][accept*='json']) [class*='from-[#1d1812]'] {
+  background: linear-gradient(105deg, #e0e9d7, #eff1e3);
+}
+:root[data-theme='river-ink'] .ink-panel:has(input[type='file'][accept*='json']) [class*='bg-emerald-950/'] {
+  background-color: #dfecdb;
+}
+:root[data-theme='river-ink'] .ink-panel:has(input[type='file'][accept*='json']) [class*='bg-rose-950/'] {
+  background-color: #f0e3dc;
+}
+:root[data-theme='river-ink'] .ink-panel .truncate[class~='text-[#e6dfd0]'] {
+  color: var(--river-ink);
+}

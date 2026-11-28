@@ -1,0 +1,4 @@
+{ "url": "http://localhost:5173/?faction=shu&lang=en&demoTactical=1", "port": 9381, "steps": [
+  { "wait": 7000, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/tactical_myth_river_board_fullscreen.png" },
+  { "eval": "(()=>{const c=[...document.querySelectorAll('canvas')].map(c=>({w:c.width,h:c.height,cw:Math.round(c.getBoundingClientRect().width),x:Math.round(c.getBoundingClientRect().x),y:Math.round(c.getBoundingClientRect().y)})); return {c, gl:window.__glStats()}})()", "log": "tactical canvases" }
+]}

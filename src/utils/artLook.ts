@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * Art direction.
+ * The Classic presentation has two palettes.
  *
- * `myth` is the look of the game: dark mythic realism. Low-key light, cold mist, drained colour
+ * `myth` is the default Classic palette: dark mythic realism. Low-key light, cold mist, drained colour
  * with bronze-gold highlights, blackened iron, and fire as the only warm source.
  * `classic` is the earlier look, kept as a choice: warm painted sunsets and blue-and-green map
  * pigments on warm ink.
@@ -13,13 +13,16 @@ import { useSyncExternalStore } from 'react';
  * The stylesheet follows `<html data-look>`; 3D scenes read the look when they are built.
  */
 export type ArtLook = 'classic' | 'myth';
+export type VisualTheme = 'classic' | 'river-ink';
 
 const STORAGE_KEY = 'tk_look';
+const THEME_KEY = 'tk_visual_theme';
 const DEFAULT_LOOK: ArtLook = 'myth';
 
 const isLook = (v: unknown): v is ArtLook => v === 'classic' || v === 'myth';
 
 let current: ArtLook | null = null;
+let currentTheme: VisualTheme | null = null;
 const listeners = new Set<() => void>();
 
 function readLook(): ArtLook {
@@ -40,12 +43,49 @@ export function getArtLook(): ArtLook {
   return current;
 }
 
-export const isMythLook = (): boolean => getArtLook() === 'myth';
+export function getVisualTheme(): VisualTheme {
+  if (currentTheme) return currentTheme;
+  if (typeof window === 'undefined') return 'classic';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const theme = params.get('theme');
+    if (theme === 'river-ink' || theme === 'classic') {
+      currentTheme = theme;
+    } else if (isLook(params.get('look'))) {
+      currentTheme = 'classic';
+    } else {
+      currentTheme = window.localStorage.getItem(THEME_KEY) === 'river-ink' ? 'river-ink' : 'classic';
+    }
+  } catch {
+    currentTheme = 'classic';
+  }
+  return currentTheme;
+}
+
+export const isMythLook = (): boolean => getVisualTheme() === 'classic' && getArtLook() === 'myth';
 
 /** Puts the look on <html data-look> so the stylesheet can follow it. */
 export function applyArtLook(): void {
   if (typeof document === 'undefined') return;
-  document.documentElement.setAttribute('data-look', getArtLook());
+  const theme = getVisualTheme();
+  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.setAttribute('data-look', theme === 'classic' ? getArtLook() : theme);
+}
+
+/** The two presentation families share campaigns. The Classic palette has its own preference. */
+export function setVisualTheme(theme: VisualTheme): void {
+  currentTheme = theme;
+  try {
+    window.localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    /* The current tab can keep the choice even without storage. */
+  }
+  applyArtLook();
+  listeners.forEach((notify) => notify());
+}
+
+export function useVisualTheme(): VisualTheme {
+  return useSyncExternalStore(subscribe, getVisualTheme, () => 'classic' as const);
 }
 
 /** Saves the player's choice and switches at once; open 3D scenes rebuild through `useArtLook`. */

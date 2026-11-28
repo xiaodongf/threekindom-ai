@@ -40,6 +40,7 @@ import {
   getHeroSkillTargetCoords,
   getRampartDefBonus,
   getReachableTiles,
+  getTileMoveCost,
   getStratagemTargetCoords,
   isIntactGate,
   getUnitEffectiveAttackRange,
@@ -67,12 +68,17 @@ import { battleAudio } from '../utils/battleAudio.js';
 import { DuelModal } from './DuelModal.js';
 import { TacticalBoardCanvas } from './tactical/TacticalBoardCanvas.js';
 import { ThreatLines, type ThreatLine } from './tactical/ThreatLines.js';
+import { MoveRoute, RiverBoardAxes, RiverBoardTerrain, RiverUnitSummary, tileAddress } from './tactical/RiverTactical.js';
 import { UnitToken } from './tactical/UnitToken.js';
 import { TacticalVfxCanvas, type TacticalVfxEvent } from './TacticalVfxCanvas.js';
 import { Art } from './ui/Art.js';
 import { CountUp } from './ui/CountUp.js';
 import { Seal } from './ui/Seal.js';
 import { useComfort } from '../utils/comfort.js';
+import { useVisualTheme } from '../utils/artLook.js';
+import { prefersReducedMotion } from '../utils/motion.js';
+import { VisualThemeSwitch } from './ui/VisualThemeSwitch.js';
+import './tactical/riverTactical.css';
 
 interface TacticalBattleModalProps {
   gameState: GameState;
@@ -92,6 +98,13 @@ const FACTION_RING: Record<FactionId, { ring: string; bg: string; badge: string;
   shu: { ring: '#34d399', bg: '#047857', badge: '蜀', text: 'text-emerald-300' },
   wu: { ring: '#fb7185', bg: '#be123c', badge: '吴', text: 'text-rose-300' },
   neutral: { ring: '#cbd5e1', bg: '#475569', badge: '群', text: 'text-slate-300' },
+};
+
+const KEY_STEP: Record<string, GridCoord> = {
+  ArrowLeft: { row: 0, col: -1 },
+  ArrowRight: { row: 0, col: 1 },
+  ArrowUp: { row: -1, col: 0 },
+  ArrowDown: { row: 1, col: 0 },
 };
 
 const TILE_INFO: Record<TacticalTileType, { name: LocalizedText; hint: LocalizedText }> = {
@@ -215,6 +228,7 @@ export function TacticalBattleModal({
   onSaveAndExit,
   onComplete,
 }: TacticalBattleModalProps) {
+  const riverInk = useVisualTheme() === 'river-ink';
   const [battle, setBattle] = useState<TacticalBattleState>(
     () => initialBattleState ?? createInitialTacticalState(gameState, config, demoPreset)
   );
@@ -407,12 +421,26 @@ export function TacticalBattleModal({
     return () => window.clearTimeout(timer);
   }, [battle, aiAutoPlay, aiSpeed, playerSide, activeGridDuel]);
 
-  const reachableTiles = useMemo(() => {
+  const { reachableTiles, predecessors } = useMemo(() => {
+    const parents = new Map<string, GridCoord>();
     if (!isPlayerTurn || !selectedUnit || selectedUnit.side !== playerSide || commandMode !== 'move') {
-      return [];
+      return { reachableTiles: [], predecessors: parents };
     }
-    return getReachableTiles(battle, selectedUnit);
-  }, [battle, commandMode, isPlayerTurn, playerSide, selectedUnit]);
+    return { reachableTiles: getReachableTiles(battle, selectedUnit, riverInk ? parents : undefined), predecessors: parents };
+  }, [battle, commandMode, isPlayerTurn, playerSide, selectedUnit, riverInk]);
+
+  const route = useMemo(() => {
+    if (!riverInk || !hoveredCoord) return [];
+    const reachable = reachableTiles.some(p => p.row === hoveredCoord.row && p.col === hoveredCoord.col);
+    if (!reachable) return [];
+    const path: GridCoord[] = [];
+    let current: GridCoord | undefined = hoveredCoord;
+    while (current) {
+      path.push(current);
+      current = predecessors.get(`${current.row},${current.col}`);
+    }
+    return path.reverse();
+  }, [hoveredCoord, predecessors, reachableTiles, riverInk]);
 
   const attackTargets = useMemo(() => {
     if (!isPlayerTurn || !selectedUnit || selectedUnit.side !== playerSide) return [];
@@ -833,12 +861,12 @@ export function TacticalBattleModal({
     selectedUnit?.heroId ? battle.preBattleHeroes[selectedUnit.heroId] : undefined;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/92 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="ink-panel gold-border-glow rounded-2xl max-w-[1400px] w-full overflow-hidden shadow-[0_24px_80px_rgba(6,4,2,0.95)] flex flex-col max-h-[96vh]">
+    <div className={`tactical-screen ${riverInk ? 'river-tactical' : ''} fixed inset-0 z-50 bg-slate-950/92 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto`}>
+      <div className="tactical-paper ink-panel gold-border-glow rounded-2xl max-w-[1400px] w-full overflow-hidden shadow-[0_24px_80px_rgba(6,4,2,0.95)] flex flex-col max-h-[96vh]">
         {/* TOP TACTICAL HUD */}
-        <div className="px-4 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="tactical-header px-4 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-cyan-500/15 border border-cyan-400/35">
+            <div className="tactical-title-icon p-2 rounded-xl bg-cyan-500/15 border border-cyan-400/35">
               <Swords className="w-5 h-5 text-cyan-300" />
             </div>
             <div>
@@ -899,6 +927,7 @@ export function TacticalBattleModal({
 
           {/* Live Total Troops + Controls */}
           <div className="flex flex-wrap items-center gap-3">
+            <VisualThemeSwitch lang={lang} />
             <div className="flex items-center gap-3 px-3 py-1 rounded-xl bg-slate-900/90 border border-slate-800 text-xs">
               <div className="text-right">
                 <span className="text-[10px] text-slate-400 block">{atkShort}</span>
@@ -998,9 +1027,9 @@ export function TacticalBattleModal({
         </div>
 
         {/* MAIN BODY: 8x8 GRID + ART OF WAR COMMAND DRAWER */}
-        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 bg-slate-950/70">
+        <div className="tactical-body flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 bg-slate-950/70">
           {/* LEFT: 8x8 TACTICAL BATTLEFIELD */}
-          <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-2">
+          <div className="tactical-field lg:col-span-7 xl:col-span-8 flex flex-col gap-2">
             {/* Sun Tzu Quote / Seen-Through / Skill Callout Banner. Always rendered at a fixed height
                 (it shows the objective until the first callout) so the board never jumps under the cursor. */}
             {battle.lastCallout ? (
@@ -1060,14 +1089,25 @@ export function TacticalBattleModal({
                   transform: tilt25D ? 'rotateX(18deg) scale(0.95)' : 'rotateX(0deg) scale(1)',
                 }}
               >
+              {riverInk && <RiverBoardAxes />}
               <div
                 className={`relative w-full h-full scroll-mount overflow-hidden ${
                   boardShaking && comfort.shake ? 'anim-board-shake' : ''
                 }`}
                 style={{ '--shake': `${shakeAmp}px` } as CSSProperties}
               >
-                <TacticalBoardCanvas grid={battle.grid} />
-                <div className="relative grid grid-cols-8 grid-rows-8 w-full h-full">
+                {riverInk ? <RiverBoardTerrain grid={battle.grid} /> : <TacticalBoardCanvas grid={battle.grid} />}
+                <div className="tactical-cells relative grid grid-cols-8 grid-rows-8 w-full h-full" role="group"
+                  aria-label={lang === 'zh' ? '8×8 战场' : '8×8 battlefield'}
+                  onKeyDown={(event) => {
+                    if (!(event.target instanceof HTMLButtonElement)) return;
+                    const step = KEY_STEP[event.key];
+                    if (!step) return;
+                    event.preventDefault();
+                    const row = Number(event.target.dataset.row) + step.row;
+                    const col = Number(event.target.dataset.col) + step.col;
+                    event.currentTarget.querySelector<HTMLButtonElement>(`[data-row="${row}"][data-col="${col}"]`)?.focus();
+                  }}>
                   {battle.grid.map((rowArr, r) =>
                     rowArr.map((tile, c) => {
                       const occupant = battle.units.find(
@@ -1104,7 +1144,25 @@ export function TacticalBattleModal({
                         <button
                           key={`${r}-${c}`}
                           type="button"
+                          data-row={r}
+                          data-col={c}
+                          aria-label={[
+                            tileAddress(r, c),
+                            tLoc(TILE_INFO[tile.type].name, lang),
+                            visibleUnit && tLoc(visibleUnit.name, lang),
+                            isReachable && (lang === 'zh' ? '可移动' : 'Reachable'),
+                            isAttackable && (lang === 'zh' ? '可攻击' : 'In attack range'),
+                            isStratTarget && (lang === 'zh' ? '计策目标' : 'Stratagem target'),
+                            isSkillTarget && (lang === 'zh' ? '绝技目标' : 'Skill target'),
+                            isBombTarget && (lang === 'zh' ? '轰炸目标' : 'Bomb target'),
+                            tile.type === 'gate' && `${tile.gateHp ?? 0} / ${tile.gateMaxHp ?? 0}`,
+                            tile.fireTurns > 0 && (lang === 'zh'
+                              ? `着火 ${tile.fireTurns} 回合` : `Burning for ${tile.fireTurns} rounds`),
+                          ].filter(Boolean).join(', ')}
+                          aria-pressed={isSelectedTile}
                           onClick={() => handleTileClick(r, c)}
+                          onFocus={() => setHoveredCoord({ row: r, col: c })}
+                          onBlur={() => setHoveredCoord(null)}
                           onMouseEnter={() => setHoveredCoord({ row: r, col: c })}
                           onMouseLeave={() => setHoveredCoord(null)}
                           className={`relative min-w-0 min-h-0 flex items-center justify-center cursor-pointer ${
@@ -1125,19 +1183,19 @@ export function TacticalBattleModal({
                         >
                           {/* Markers for the tiles that carry rules */}
                           {tile.type === 'ford' && !visibleUnit && (
-                            <span className="pointer-events-none relative z-10 text-[8px] font-black px-1 py-px rounded bg-cyan-950/80 border border-cyan-400/50 text-cyan-100">
+                            <span className="terrain-caption pointer-events-none relative z-10 text-[8px] font-black px-1 py-px rounded bg-cyan-950/80 border border-cyan-400/50 text-cyan-100">
                               {lang === 'zh' ? '浅滩' : 'FORD'}
                             </span>
                           )}
                           {tile.type === 'wall' && !visibleUnit && (
-                            <span className="pointer-events-none relative z-10 text-[8px] font-black px-1 py-px rounded bg-slate-950/80 border border-slate-400/45 text-slate-200">
+                            <span className="terrain-caption pointer-events-none relative z-10 text-[8px] font-black px-1 py-px rounded bg-slate-950/80 border border-slate-400/45 text-slate-200">
                               {lang === 'zh' ? '城墙' : 'WALL'}
                             </span>
                           )}
                           {tile.type === 'gate' && !visibleUnit && (
                             <div className="pointer-events-none relative z-10 flex flex-col items-center justify-end h-full pb-2.5">
                               <span
-                                className={`text-[7.5px] font-black px-1.5 py-px rounded border shadow ${
+                                className={`terrain-caption text-[7.5px] font-black px-1.5 py-px rounded border shadow ${
                                   gateBreached
                                     ? 'bg-rose-950/90 border-rose-400/70 text-rose-200'
                                     : 'bg-[#2a1510]/90 border-amber-400/75 text-amber-200'
@@ -1168,7 +1226,7 @@ export function TacticalBattleModal({
                           {tile.type === 'citadel' && !visibleUnit && (
                             <div className="pointer-events-none relative z-10 flex flex-col items-center">
                               <Crown className="w-5 h-5 text-amber-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]" />
-                              <span className="text-[7.5px] font-black px-1 rounded bg-amber-950/90 border border-amber-400/60 text-amber-200">
+                              <span className="terrain-caption text-[7.5px] font-black px-1 rounded bg-amber-950/90 border border-amber-400/60 text-amber-200">
                                 {lang === 'zh' ? '本阵' : 'FLAG'}
                               </span>
                             </div>
@@ -1203,6 +1261,7 @@ export function TacticalBattleModal({
                           {visibleUnit && (
                             <UnitToken
                               unit={visibleUnit}
+                              riverInk={riverInk}
                               lang={lang}
                               ally={visibleUnit.side === playerSide}
                               spent={visibleUnit.hasActed && visibleUnit.side === playerSide}
@@ -1238,13 +1297,14 @@ export function TacticalBattleModal({
                 </div>
 
                 <ThreatLines lines={threatLines} />
+                {route.length > 1 && <MoveRoute route={route} />}
 
                 {/* 60fps Live Canvas VFX Layer: Wind Ribbons, Volumetric Downwind Fire, Projectiles & Explosions */}
-                <TacticalVfxCanvas
+                {(!riverInk || !prefersReducedMotion()) && <TacticalVfxCanvas
                   grid={battle.grid}
                   wind={battle.wind}
                   vfxEvent={vfxEvent}
-                />
+                />}
 
                 {/* Floating Combat Damage & Art of War Callout Popups */}
                 <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
@@ -1353,11 +1413,14 @@ export function TacticalBattleModal({
           </div>
 
           {/* RIGHT: GENERAL COMMAND & ART OF WAR STRATAGEM PANEL */}
-          <div className="lg:col-span-5 xl:col-span-4 flex flex-col gap-2.5">
+          <div className="tactical-orders lg:col-span-5 xl:col-span-4 flex flex-col gap-2.5">
             {/* Selected General Inspection Card */}
             {selectedUnit ? (
               <div className="rounded-xl p-3 bg-slate-900/90 border border-slate-700/80 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                {riverInk ? <RiverUnitSummary unit={selectedUnit} lang={lang}
+                  faction={selectedUnit.side === 'attacker' ? atkShort : defShort}
+                  unitClass={tLoc(CLASS_LABEL[selectedUnit.unitClass], lang)} move={getUnitEffectiveMove(selectedUnit)}
+                  range={getUnitEffectiveAttackRange(battle, selectedUnit)} /> : <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <div
                       className="w-12 h-12 rounded-xl overflow-hidden border-2 shrink-0 flex items-center justify-center"
@@ -1408,7 +1471,7 @@ export function TacticalBattleModal({
                       {lang === 'zh' ? '士气' : 'Morale'} {selectedUnit.morale}%
                     </div>
                   </div>
-                </div>
+                </div>}
 
                 {/* Primary Direct Commands */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
@@ -1758,10 +1821,16 @@ export function TacticalBattleModal({
                 </>
               ) : hoveredTile ? (
                 <>
+                  {route.length > 1 && selectedUnit && (
+                    <div className="river-route-readout">{tileAddress(selectedUnit.row, selectedUnit.col)} → {tileAddress(hoveredTile.row, hoveredTile.col)}
+                      <small>{route.slice(1).reduce((total, p) => total + (getTileMoveCost(battle.grid[p.row][p.col], selectedUnit) ?? 0), 0)} {lang === 'zh' ? '移动点' : 'move points'}</small>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-cyan-200">
-                      {tLoc(TILE_INFO[hoveredTile.type].name, lang)} ({hoveredTile.row + 1},{' '}
-                      {hoveredTile.col + 1})
+                      {tLoc(TILE_INFO[hoveredTile.type].name, lang)} {riverInk
+                        ? `· ${tileAddress(hoveredTile.row, hoveredTile.col)}`
+                        : `(${hoveredTile.row + 1}, ${hoveredTile.col + 1})`}
                     </span>
                     {hoveredTile.fireTurns > 0 && (
                       <span className="text-[10px] font-bold text-orange-300 flex items-center gap-1">
@@ -1796,9 +1865,12 @@ export function TacticalBattleModal({
                     {lang === 'zh' ? '战术提示：' : 'Tactical Tip:'}
                   </div>
                   <p>
-                    {lang === 'zh'
-                      ? '点击我方将领移动（青色格）或攻击（红色格，含可冲撞的城门），悬停敌军/密林/城门查看《孙子兵法》加成与智力成功率！城门未破，夺旗无效。随时可交由 AI 托管。'
-                      : 'Click your generals to move (cyan) or strike (crimson — including a gate you can batter). Hover targets, forests and gates for Art of War bonuses & INT odds. The flag only counts once a gate is down. Toggle AI Auto-Finish anytime.'}
+                    {riverInk ? (lang === 'zh'
+                      ? '圆点表示可到达的位置。悬停或用方向键查看路线，点选格子即可行军。斜纹表示可攻击的目标。'
+                      : 'Circles mark reachable ground. Hover or use the arrow keys to trace a route. Select a cell to move. Hatching marks targets in range.')
+                      : lang === 'zh'
+                        ? '点击我方将领移动（青色格）或攻击（红色格，含可冲撞的城门），悬停敌军/密林/城门查看《孙子兵法》加成与智力成功率！城门未破，夺旗无效。随时可交由 AI 托管。'
+                        : 'Click your generals to move (cyan) or strike (crimson — including a gate you can batter). Hover targets, forests and gates for Art of War bonuses & INT odds. The flag only counts once a gate is down. Toggle AI Auto-Finish anytime.'}
                   </p>
                 </div>
               )}
@@ -1828,6 +1900,7 @@ export function TacticalBattleModal({
             lang={lang}
             attacker={battle.preBattleHeroes[activeGridDuel.atkUnit.heroId]}
             defender={battle.preBattleHeroes[activeGridDuel.defUnit.heroId]}
+            cityId={battle.config.toCityId}
             terrain={gameState.cities[battle.config.toCityId]?.terrain || 'plains'}
             onComplete={(duelResult) => {
               const next = applyGridDuelResult(

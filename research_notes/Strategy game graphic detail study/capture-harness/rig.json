@@ -1,0 +1,7 @@
+{ "url": "http://localhost:5173/?faction=shu&lang=en&mapDebug=1", "port": 9481, "steps": [
+  { "wait": 6000 },
+  { "eval": "window.__map.api.flyToProvince('jing')", "wait": 3500 },
+  { "eval": "(()=>{const m=window.__map; const i=m.renderer.info; return {calls:i.render.calls,tris:i.render.triangles,geoms:i.memory.geometries,tex:i.memory.textures,level:+m.getLevel().toFixed(2),cam:m.camera.position.toArray().map(v=>+v.toFixed(1))}})()", "log": "before march" },
+  { "eval": "(()=>{const m=window.__map; m.debug.march={id:'dbg2',fromCityId:'jiangling',toCityId:'xiangyang',faction:'shu',mode:'assault',heroPortrait:'/portraits/guanyu.jpg'}; m.debug.marchT=0.5; return 1})()", "wait": 3000 },
+  { "eval": "(()=>{const m=window.__map; const i=m.renderer.info; return {calls:i.render.calls,tris:i.render.triangles,geoms:i.memory.geometries,tex:i.memory.textures,level:+m.getLevel().toFixed(2),cam:m.camera.position.toArray().map(v=>+v.toFixed(1))}})()", "log": "with march" }
+]}

@@ -28,6 +28,10 @@ import { parallaxProps } from '../utils/parallax.js';
 import { HeroAvatar } from './HeroAvatar.js';
 import { Seal } from './ui/Seal.js';
 import { Art } from './ui/Art.js';
+import { VisualThemeSwitch } from './ui/VisualThemeSwitch.js';
+import { RiverCover } from './RiverCover.js';
+import { VerseCover, wantsScrollsCover } from './VerseCover.js';
+import { useVisualTheme } from '../utils/artLook.js';
 
 interface FactionSelectProps {
   lang: Language;
@@ -83,6 +87,7 @@ export function FactionSelect({
     user && !user.isGuest ? user.displayName : ''
   );
   const zh = lang === 'zh';
+  const theme = useVisualTheme();
 
   useEffect(() => {
     if (!user) return;
@@ -102,6 +107,216 @@ export function FactionSelect({
   const wanderingCount = heroes.filter((h) => h.status === 'wandering').length;
 
   const currentProfile = createDefaultPlayerProfile(avatar, playerName);
+
+  const resumeBar = (resumeSoloSummary || resumeMpRoom) && (
+      <div className="relative z-10 shrink-0 px-5 sm:px-8 pb-1 flex flex-wrap gap-2.5">
+        {resumeSoloSummary && onResumeSolo && (
+          <div className="flex-1 min-w-[290px] ink-panel gold-border-glow rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <Seal
+                char={factions[resumeSoloSummary.playerFaction].bannerChar}
+                size={34}
+                color={factions[resumeSoloSummary.playerFaction].color}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  <span>{tLoc(UI_TEXT.continueChronicle, lang)}</span>
+                  {resumeSoloSummary.hasActiveBattle && (
+                    <span className="px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-200 border border-rose-400/40 text-[10px]">
+                      {zh ? '⚔️ 8×8 沙盘激战中' : '⚔️ Mid-8×8 Battle'}
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs text-slate-200 truncate">
+                  <span className="font-bold text-slate-50">
+                    {tLoc(factions[resumeSoloSummary.playerFaction].name, lang)}
+                  </span>{' '}
+                  ·{' '}
+                  {zh
+                    ? `${resumeSoloSummary.year}年${SEASONS_TEXT[resumeSoloSummary.season].zh}（第 ${resumeSoloSummary.turn} 季）· ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} 城`
+                    : `${resumeSoloSummary.year} AD ${SEASONS_TEXT[resumeSoloSummary.season].en} (T${resumeSoloSummary.turn}) · ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} Cities`}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onResumeSolo}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg btn-gold text-xs font-bold cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>{tLoc(UI_TEXT.resumeCampaign, lang)}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {resumeMpRoom && onResumeMpRoom && (
+          <div className="flex-1 min-w-[290px] ink-panel rounded-xl border border-chrono-400/40 px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {resumeMpRoom.myFaction && (
+                <Seal
+                  char={factions[resumeMpRoom.myFaction].bannerChar}
+                  size={34}
+                  color={factions[resumeMpRoom.myFaction].color}
+                />
+              )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-chrono-200">
+                  <span>
+                    {zh ? `联机战局 #${resumeMpRoom.code}` : `Multiplayer #${resumeMpRoom.code}`}
+                  </span>
+                  {resumeMpRoom.myFaction === resumeMpRoom.activeFaction &&
+                    resumeMpRoom.status === 'active' && (
+                      <span className="px-1.5 py-0.2 rounded bg-amber-400/25 text-amber-100 border border-amber-300/60 text-[10px]">
+                        {zh ? '⚡ 轮到你下令' : '⚡ YOUR TURN'}
+                      </span>
+                    )}
+                </div>
+                <div className="text-xs text-slate-200 truncate">
+                  <span className="font-bold text-slate-50">{resumeMpRoom.name}</span> ·{' '}
+                  {zh
+                    ? `${resumeMpRoom.year}年${SEASONS_TEXT[resumeMpRoom.season].zh}（第 ${resumeMpRoom.turn} 季）`
+                    : `${resumeMpRoom.year} AD ${SEASONS_TEXT[resumeMpRoom.season].en} (T${resumeMpRoom.turn})`}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onResumeMpRoom(resumeMpRoom)}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg btn-gold text-xs font-bold cursor-pointer shrink-0"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>{zh ? '进入联机' : 'Enter Room'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+
+  const navButtons = (
+    <>
+      <VisualThemeSwitch lang={lang} showArt />
+      {onOpenMultiplayer && (
+        <button
+          type="button"
+          onClick={onOpenMultiplayer}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md ink-panel text-xs font-semibold text-amber-100 hover:border-amber-300/60 cursor-pointer"
+        >
+          <Globe className="w-3.5 h-3.5 text-amber-300" />
+          <span>{tLoc(UI_TEXT.multiplayer, lang)}</span>
+          {activeMpCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-amber-400/25 text-amber-200 text-[10px] font-bold">
+              {activeMpCount}
+            </span>
+          )}
+        </button>
+      )}
+      {onOpenSaves && (
+        <button
+          type="button"
+          onClick={onOpenSaves}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md ink-panel text-xs font-semibold text-slate-200 hover:border-amber-300/50 cursor-pointer"
+        >
+          <Archive className="w-3.5 h-3.5 text-amber-300" />
+          <span>{tLoc(UI_TEXT.archives, lang)}</span>
+          {totalSaveCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-slate-300 text-[10px] font-bold">
+              {totalSaveCount}
+            </span>
+          )}
+        </button>
+      )}
+      {onOpenAuth && user && (
+        <button
+          type="button"
+          onClick={onOpenAuth}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md ink-panel text-xs font-semibold text-chrono-200 hover:border-chrono-400/60 cursor-pointer"
+        >
+          <UserCheck className="w-3.5 h-3.5 text-chrono-300" />
+          <span>
+            {user.isGuest ? (zh ? '游客 · 登录/绑定' : 'Guest · Sign In') : `@${user.username}`}
+          </span>
+        </button>
+      )}
+      <button
+        onClick={onOpenSettings}
+        className="flex items-center gap-2 px-3 py-1.5 rounded-md ink-panel text-xs text-slate-200 hover:border-amber-300/50 cursor-pointer"
+      >
+        <Cpu className="w-3.5 h-3.5 text-chrono-300" />
+        <span>{zh ? '设置' : 'Settings'}</span>
+        <span className="text-chrono-200 uppercase font-semibold">{selectedProviderMode}</span>
+        <span className="text-slate-400 hidden sm:inline">
+          ({configuredCount > 0 ? `${configuredCount} LLM` : zh ? '离线' : 'offline'})
+        </span>
+      </button>
+      <button
+        onClick={onToggleLang}
+        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md ink-panel text-xs font-semibold text-slate-200 hover:border-amber-300/50 cursor-pointer"
+      >
+        <Languages className="w-3.5 h-3.5" />
+        <span>{lang === 'en' ? '中文' : 'EN'}</span>
+      </button>
+    </>
+  );
+
+  const travellerControls = (
+    <>
+      <Art thumb
+        src={currentProfile.portrait}
+        alt=""
+        className="w-10 h-10 rounded-md object-cover object-top border border-chrono-400/80 shadow-[0_0_14px_rgba(34,211,238,0.3)]"
+      />
+      <span className="text-chrono-200 font-semibold tracking-wide">
+        {zh ? '穿越者 · 2026' : 'The traveller · 2026'}
+      </span>
+      <input
+        type="text"
+        value={playerName}
+        onChange={(e) => setPlayerName(e.target.value)}
+        placeholder={zh ? '你的名字（默认：天命奇士）' : 'Your name (default: Chrono-Strategist)'}
+        className="w-64 rounded-md bg-slate-950/80 border border-slate-600 focus:border-chrono-400 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+      />
+      <div className="flex items-center rounded-md border border-slate-600 overflow-hidden">
+        {(['male', 'female'] as TravelerAvatarId[]).map((av) => (
+          <button
+            key={av}
+            type="button"
+            onClick={() => setAvatar(av)}
+            className={`flex items-center gap-1.5 py-1.5 px-2.5 font-semibold cursor-pointer ${
+              avatar === av
+                ? 'bg-chrono-400/15 text-chrono-100'
+                : 'bg-slate-950/70 text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            <Art thumb
+              src={av === 'female' ? '/portraits/traveler_female.jpg' : '/portraits/traveler_male.jpg'}
+              alt=""
+              className="w-5 h-5 rounded-full object-cover object-top"
+            />
+            <span>{av === 'male' ? (zh ? '男' : 'Male') : zh ? '女' : 'Female'}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+
+  if (theme === 'river-ink') {
+    return <RiverCover lang={lang} onToggleLang={onToggleLang} onSettings={onOpenSettings}
+      onArchives={onOpenSaves} onMultiplayer={onOpenMultiplayer}
+      onAccount={user ? onOpenAuth : undefined} accountName={user?.isGuest ? undefined : user?.displayName}
+      playerName={playerName} setPlayerName={setPlayerName} avatar={avatar} setAvatar={setAvatar}
+      resume={resumeBar} pledge={(fid) => onSelectFaction(fid, currentProfile)} />;
+  }
+
+  // Classic opens on the poem; the earlier three-scroll page below stays reachable by address
+  if (!wantsScrollsCover()) {
+    return (
+      <VerseCover lang={lang} factions={factions} cities={cities} heroes={heroes} rulerIds={RULER_ID}
+        totalHeroes={totalHeroes} wanderingCount={wanderingCount} nav={navButtons} resume={resumeBar}
+        traveller={travellerControls} pledge={(fid) => onSelectFaction(fid, currentProfile)} />
+    );
+  }
 
   return (
     <div className="relative min-h-screen lg:h-screen flex flex-col overflow-hidden">
@@ -131,156 +346,10 @@ export function FactionSelect({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {onOpenMultiplayer && (
-            <button
-              type="button"
-              onClick={onOpenMultiplayer}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md ink-panel text-xs font-semibold text-amber-100 hover:border-amber-300/60 cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5 text-amber-300" />
-              <span>{tLoc(UI_TEXT.multiplayer, lang)}</span>
-              {activeMpCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-amber-400/25 text-amber-200 text-[10px] font-bold">
-                  {activeMpCount}
-                </span>
-              )}
-            </button>
-          )}
-          {onOpenSaves && (
-            <button
-              type="button"
-              onClick={onOpenSaves}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md ink-panel text-xs font-semibold text-slate-200 hover:border-amber-300/50 cursor-pointer"
-            >
-              <Archive className="w-3.5 h-3.5 text-amber-300" />
-              <span>{tLoc(UI_TEXT.archives, lang)}</span>
-              {totalSaveCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-slate-300 text-[10px] font-bold">
-                  {totalSaveCount}
-                </span>
-              )}
-            </button>
-          )}
-          {onOpenAuth && user && (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md ink-panel text-xs font-semibold text-chrono-200 hover:border-chrono-400/60 cursor-pointer"
-            >
-              <UserCheck className="w-3.5 h-3.5 text-chrono-300" />
-              <span>
-                {user.isGuest ? (zh ? '游客 · 登录/绑定' : 'Guest · Sign In') : `@${user.username}`}
-              </span>
-            </button>
-          )}
-          <button
-            onClick={onOpenSettings}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-md ink-panel text-xs text-slate-200 hover:border-amber-300/50 cursor-pointer"
-          >
-            <Cpu className="w-3.5 h-3.5 text-chrono-300" />
-            <span>{tLoc(UI_TEXT.aiSettings, lang)}</span>
-            <span className="text-chrono-200 uppercase font-semibold">{selectedProviderMode}</span>
-            <span className="text-slate-400 hidden sm:inline">
-              ({configuredCount > 0 ? `${configuredCount} LLM` : zh ? '离线' : 'offline'})
-            </span>
-          </button>
-          <button
-            onClick={onToggleLang}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md ink-panel text-xs font-semibold text-slate-200 hover:border-amber-300/50 cursor-pointer"
-          >
-            <Languages className="w-3.5 h-3.5" />
-            <span>{lang === 'en' ? '中文' : 'EN'}</span>
-          </button>
-        </div>
+        <div className="flex flex-wrap items-center gap-1.5">{navButtons}</div>
       </header>
 
-      {/* Continue Chronicle Bar (Solo Save or Active Multiplayer Room) */}
-      {(resumeSoloSummary || resumeMpRoom) && (
-        <div className="relative z-10 shrink-0 px-5 sm:px-8 pb-1 flex flex-wrap gap-2.5">
-          {resumeSoloSummary && onResumeSolo && (
-            <div className="flex-1 min-w-[290px] ink-panel gold-border-glow rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <Seal
-                  char={factions[resumeSoloSummary.playerFaction].bannerChar}
-                  size={34}
-                  color={factions[resumeSoloSummary.playerFaction].color}
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                    <span>{tLoc(UI_TEXT.continueChronicle, lang)}</span>
-                    {resumeSoloSummary.hasActiveBattle && (
-                      <span className="px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-200 border border-rose-400/40 text-[10px]">
-                        {zh ? '⚔️ 8×8 沙盘激战中' : '⚔️ Mid-8×8 Battle'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-slate-200 truncate">
-                    <span className="font-bold text-slate-50">
-                      {tLoc(factions[resumeSoloSummary.playerFaction].name, lang)}
-                    </span>{' '}
-                    ·{' '}
-                    {zh
-                      ? `${resumeSoloSummary.year}年${SEASONS_TEXT[resumeSoloSummary.season].zh}（第 ${resumeSoloSummary.turn} 季）· ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} 城`
-                      : `${resumeSoloSummary.year} AD ${SEASONS_TEXT[resumeSoloSummary.season].en} (T${resumeSoloSummary.turn}) · ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} Cities`}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={onResumeSolo}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg btn-gold text-xs font-bold cursor-pointer"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>{tLoc(UI_TEXT.resumeCampaign, lang)}</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {resumeMpRoom && onResumeMpRoom && (
-            <div className="flex-1 min-w-[290px] ink-panel rounded-xl border border-chrono-400/40 px-4 py-2 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                {resumeMpRoom.myFaction && (
-                  <Seal
-                    char={factions[resumeMpRoom.myFaction].bannerChar}
-                    size={34}
-                    color={factions[resumeMpRoom.myFaction].color}
-                  />
-                )}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-chrono-200">
-                    <span>
-                      {zh ? `联机战局 #${resumeMpRoom.code}` : `Multiplayer #${resumeMpRoom.code}`}
-                    </span>
-                    {resumeMpRoom.myFaction === resumeMpRoom.activeFaction &&
-                      resumeMpRoom.status === 'active' && (
-                        <span className="px-1.5 py-0.2 rounded bg-amber-400/25 text-amber-100 border border-amber-300/60 text-[10px]">
-                          {zh ? '⚡ 轮到你下令' : '⚡ YOUR TURN'}
-                        </span>
-                      )}
-                  </div>
-                  <div className="text-xs text-slate-200 truncate">
-                    <span className="font-bold text-slate-50">{resumeMpRoom.name}</span> ·{' '}
-                    {zh
-                      ? `${resumeMpRoom.year}年${SEASONS_TEXT[resumeMpRoom.season].zh}（第 ${resumeMpRoom.turn} 季）`
-                      : `${resumeMpRoom.year} AD ${SEASONS_TEXT[resumeMpRoom.season].en} (T${resumeMpRoom.turn})`}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onResumeMpRoom(resumeMpRoom)}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg btn-gold text-xs font-bold cursor-pointer shrink-0"
-              >
-                <Globe className="w-3.5 h-3.5" />
-                <span>{zh ? '进入联机' : 'Enter Room'}</span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {resumeBar}
 
       {/* Three hanging scrolls: one lord each, painted large */}
       <main className="relative z-10 flex-1 min-h-0 px-5 sm:px-8 py-3 grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -458,42 +527,7 @@ export function FactionSelect({
 
       {/* The traveller: the one modern thing on the page */}
       <footer className="relative z-10 shrink-0 px-5 sm:px-8 pb-5 pt-2 flex flex-wrap items-center justify-center gap-3 text-xs">
-        <Art thumb
-          src={currentProfile.portrait}
-          alt=""
-          className="w-10 h-10 rounded-md object-cover object-top border border-chrono-400/80 shadow-[0_0_14px_rgba(34,211,238,0.3)]"
-        />
-        <span className="text-chrono-200 font-semibold tracking-wide">
-          {zh ? '穿越者 · 2026' : 'The traveller · 2026'}
-        </span>
-        <input
-          type="text"
-          value={playerName}
-          onChange={(e) => setPlayerName(e.target.value)}
-          placeholder={zh ? '你的名字（默认：天命奇士）' : 'Your name (default: Chrono-Strategist)'}
-          className="w-64 rounded-md bg-slate-950/80 border border-slate-600 focus:border-chrono-400 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
-        />
-        <div className="flex items-center rounded-md border border-slate-600 overflow-hidden">
-          {(['male', 'female'] as TravelerAvatarId[]).map((av) => (
-            <button
-              key={av}
-              type="button"
-              onClick={() => setAvatar(av)}
-              className={`flex items-center gap-1.5 py-1.5 px-2.5 font-semibold cursor-pointer ${
-                avatar === av
-                  ? 'bg-chrono-400/15 text-chrono-100'
-                  : 'bg-slate-950/70 text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Art thumb
-                src={av === 'female' ? '/portraits/traveler_female.jpg' : '/portraits/traveler_male.jpg'}
-                alt=""
-                className="w-5 h-5 rounded-full object-cover object-top"
-              />
-              <span>{av === 'male' ? (zh ? '男' : 'Male') : zh ? '女' : 'Female'}</span>
-            </button>
-          ))}
-        </div>
+        {travellerControls}
       </footer>
     </div>
   );

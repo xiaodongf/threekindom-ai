@@ -52,6 +52,8 @@ export interface SavedUiContext {
   selectedCityId: string | null;
   activeTab: SavedRightTab;
   sheetOpen: boolean;
+  /** Solo presentation history for the account that saw the first fleet cinematic. */
+  fleetIntroViewer?: string;
 }
 
 export interface SerializedRivalOrder {
@@ -245,6 +247,7 @@ export function buildSaveEnvelope(
       selectedCityId: ui.selectedCityId ?? null,
       activeTab: ui.activeTab ?? 'heroes',
       sheetOpen: Boolean(ui.sheetOpen),
+      ...(ui.fleetIntroViewer ? { fleetIntroViewer: ui.fleetIntroViewer } : {}),
     },
     ...(opts?.session && (opts.session.activeTactical || opts.session.incomingDefense)
       ? { session: opts.session }
@@ -429,7 +432,16 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
     ? (raw.chronicle.slice(0, MAX_SAVED_CHRONICLE_ENTRIES) as GameState['chronicle'])
     : [];
 
+  // Legacy campaigns acquire a stable identity the next time they are saved.
+  const oldest = chronicle[chronicle.length - 1];
+  const campaignId = typeof raw.campaignId === 'string' && raw.campaignId
+    ? raw.campaignId
+    : isObject(raw.multiplayer) && typeof raw.multiplayer.roomCode === 'string'
+      ? raw.multiplayer.roomCode
+      : typeof oldest?.id === 'string' ? oldest.id : `legacy-${pf}-${name}-${year}-${turn}`;
+
   return {
+    campaignId,
     turn,
     year,
     season,
@@ -492,6 +504,8 @@ export function validateAndHydrateSave(
     selectedCityId,
     activeTab,
     sheetOpen: typeof rawUi.sheetOpen === 'boolean' ? rawUi.sheetOpen : true,
+    ...(typeof rawUi.fleetIntroViewer === 'string' && rawUi.fleetIntroViewer.length <= 128
+      ? { fleetIntroViewer: rawUi.fleetIntroViewer } : {}),
   };
 
   let session: SavedMidSessionState | undefined;

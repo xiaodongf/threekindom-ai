@@ -1,0 +1,5 @@
+{ "url": "http://localhost:5173/?faction=shu&lang=en&demoCity=jiange&cityDebug=1&demoSeason=winter", "port": 9354, "steps": [
+  { "wait": 9000, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/city_myth_jiange_fortress_winter.png" },
+  { "eval": "(()=>{const c=window.__city; if(!c) return 'no hook'; let meshes=0, inst=0, sprites=0, lights=0; c.scene.traverse(o=>{ if(o.isInstancedMesh)inst++; else if(o.isMesh)meshes++; else if(o.isSprite) sprites++; else if(o.isLight) lights++; }); return {buildMs:Math.round(c.getBuildMs()), meshes, inst, sprites, lights, gl:window.__glStats()}})()", "log": "jiange stats" },
+  { "eval": "(()=>{const c=window.__city; const w=c.getWorld(); const t=w.districts.walls.focus.clone(); c.setGoal({target:t, radius:c.controls.maxDistance*0.98, phi:1.3, theta:0.1, rate:6}); return 1})()", "wait": 3000, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/city_myth_jiange_horizon_sky.png" }
+]}

@@ -1,0 +1,5 @@
+{ "url": "http://localhost:5173/?faction=wu&lang=en&demoCity=jianye&cityDebug=1&look=classic", "port": 9352, "steps": [
+  { "wait": 9000, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/city_classic_jianye_river_overview.png" },
+  { "eval": "(()=>{const c=window.__city; if(!c) return 'no hook'; let meshes=0, inst=0, sprites=0, lights=0; c.scene.traverse(o=>{ if(o.isInstancedMesh)inst++; else if(o.isMesh)meshes++; else if(o.isSprite) sprites++; else if(o.isLight) lights++; }); return {buildMs:Math.round(c.getBuildMs()), meshes, inst, sprites, lights, gl:window.__glStats()}})()", "log": "jianye classic stats" },
+  { "eval": "(()=>{const c=window.__city; const w=c.getWorld(); const t=w.districts.market.focus.clone(); c.setGoal({target:t, radius:38, phi:1.15, theta:0.9, rate:6}); return 1})()", "wait": 2500, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/city_classic_jianye_market_quay.png" }
+]}

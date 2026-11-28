@@ -624,7 +624,8 @@ export function TopBar({
 
         <button
           onClick={onOpenSettings}
-          title={tLoc(UI_TEXT.aiSettings, lang)}
+          title={lang === 'zh' ? '设置' : 'Settings'}
+          aria-label={lang === 'zh' ? '设置' : 'Settings'}
           className="flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs text-slate-300 hover:text-slate-50 hover:bg-white/5 cursor-pointer"
         >
           <Cpu className="w-3.5 h-3.5 text-chrono-300" />

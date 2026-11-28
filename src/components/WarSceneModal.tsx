@@ -19,6 +19,11 @@ import { CountUp } from './ui/CountUp.js';
 import { Seal } from './ui/Seal.js';
 import { WarStage3D } from './WarStage3D.js';
 import { getComfort } from '../utils/comfort.js';
+import { prefersReducedMotion } from '../utils/motion.js';
+import { useVisualTheme } from '../utils/artLook.js';
+import { RiverWarStage, BATTLE_ART } from './riverInk/RiverWarStage.js';
+import { FIRST_FLEET_SECONDS, SHORT_BATTLE_SECONDS, fleetEncounterKey, hasSeenFleetIntroduction, rememberFleetIntroduction } from './riverInk/riverEncounter.js';
+import { VisualThemeSwitch } from './ui/VisualThemeSwitch.js';
 
 export interface WarSceneConfig {
   id: string;
@@ -52,6 +57,8 @@ interface WarSceneModalProps {
   state: GameState;
   lang: Language;
   queueBadge?: string;
+  viewerId?: string;
+  onFleetIntroductionSeen?: () => void;
   initialElapsed?: number;
   onFinish: () => void;
 }
@@ -97,26 +104,48 @@ interface Particle {
   maxLife: number;
 }
 
-const TOTAL_DURATION = 5.4; // seconds at 1x speed
+const TOTAL_DURATION = SHORT_BATTLE_SECONDS;
 
 export function WarSceneModal({
   scene,
   state,
   lang,
   queueBadge,
+  viewerId,
+  onFleetIntroductionSeen,
   initialElapsed = 0,
   onFinish,
 }: WarSceneModalProps) {
+  const theme = useVisualTheme();
+  const painted = theme === 'river-ink';
+  const fleet = scene.terrain === 'river' || scene.mode === 'river_strike';
+  const stillLand = painted && !fleet && prefersReducedMotion();
+  const introductionKey = fleetEncounterKey(state, viewerId);
+  const [offerIntroduction] = useState(() => !hasSeenFleetIntroduction(introductionKey));
+  const long = painted && fleet && offerIntroduction;
+  const duration = long ? FIRST_FLEET_SECONDS : TOTAL_DURATION;
+  const playback = useRef({ duration, long, introductionKey, paintedFleet: painted && fleet });
+  playback.current = { duration, long, introductionKey, paintedFleet: painted && fleet };
+  const notifySeen = useRef(onFleetIntroductionSeen);
+  notifySeen.current = onFleetIntroductionSeen;
+  const musicRef = useRef<HTMLAudioElement | null>(null);
+  const exitRef = useRef(false);
+  const leaveTheater = () => {
+    if (exitRef.current) return;
+    exitRef.current = true;
+    if (long && rememberFleetIntroduction(introductionKey)) notifySeen.current?.();
+    onFinish();
+  };
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const elapsedRef = useRef<number>(initialElapsed);
+  const elapsedRef = useRef<number>(Math.min(1,initialElapsed / duration) * TOTAL_DURATION);
   const [webglFailed, setWebglFailed] = useState<boolean>(false);
   const [speed, setSpeed] = useState<1 | 2>(1);
   const [muted, setMuted] = useState<boolean>(battleAudio.muted);
-  const [progress, setProgress] = useState<number>(Math.min(1, initialElapsed / TOTAL_DURATION));
+  const [progress, setProgress] = useState<number>(Math.min(1, initialElapsed / duration));
   const [showSkillCutIn, setShowSkillCutIn] = useState<boolean>(
-    initialElapsed >= 1.35 && initialElapsed < 2.7
+    elapsedRef.current >= 1.35 && elapsedRef.current < 2.7
   );
-  const [completed, setCompleted] = useState<boolean>(initialElapsed >= 4.4);
+  const [completed, setCompleted] = useState<boolean>(elapsedRef.current >= (long ? TOTAL_DURATION : 4.4));
 
   const speedRef = useRef<1 | 2>(1);
   speedRef.current = speed;
@@ -153,84 +182,71 @@ export function WarSceneModal({
     setMuted(next);
   };
 
-  // Master timeline & Web Audio battle SFX driver when 3D WebGL stage is active
+  // All three renderers sample the same normalized encounter clock. Swapping the
+  // canvas or losing WebGL cannot replay a sound or resolve the battle twice.
   useEffect(() => {
-    if (webglFailed) return;
-    elapsedRef.current = initialElapsed;
     let lastTs = performance.now();
-    let rafId = 0;
-
-    let firedDrum1 = initialElapsed >= 0.05;
-    let firedVolley = initialElapsed >= 0.65;
-    let firedSkill = initialElapsed >= 1.35;
-    let firedBlast = initialElapsed >= 1.95;
-    let firedClash = initialElapsed >= 2.65;
-    let firedOutcome = initialElapsed >= 4.4;
-
+    let frame = 0;
+    let lastPaint = -1;
+    let outcomeSoundPlayed = false;
     const step = (now: number) => {
-      const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      const { duration: seconds, long: cinematic, introductionKey: key, paintedFleet } = playback.current;
+      const before = elapsedRef.current;
+      const delta = Math.max(0,Math.min(.1,(now - lastTs) / 1000));
       lastTs = now;
-      const dt = rawDt * speedRef.current;
-      elapsedRef.current += dt;
-      const elapsed = elapsedRef.current;
-      setProgress(Math.min(1, elapsed / TOTAL_DURATION));
-
-      if (!firedDrum1 && elapsed >= 0.05) {
-        firedDrum1 = true;
-        battleAudio.playWarDrum(0.32);
+      const at = Math.min(TOTAL_DURATION,before + delta * speedRef.current * TOTAL_DURATION / seconds);
+      const crossed = (cue: number) => before < cue && at >= cue;
+      elapsedRef.current = at;
+      if (now - lastPaint >= 1000 / 30 || at === TOTAL_DURATION) {
+        setProgress(at / TOTAL_DURATION);
+        lastPaint = now;
       }
-      if (!firedVolley && elapsed >= 0.65) {
-        firedVolley = true;
-        battleAudio.playArrowVolley(0.16);
+      if (crossed(.05) && !paintedFleet) battleAudio.playWarDrum(.32);
+      if (crossed(.65) && !paintedFleet) battleAudio.playArrowVolley(.16);
+      if (crossed(1.35) && (scene.skillTriggered || (cutInHero && !paintedFleet))) {
+        setShowSkillCutIn(true);
+        battleAudio.playSkillSurge(.24);
       }
-      if (!firedSkill && elapsed >= 1.35) {
-        firedSkill = true;
-        if (cutInHero || scene.skillTriggered) {
-          setShowSkillCutIn(true);
-          battleAudio.playSkillSurge(0.24);
-        }
+      if (crossed(2.75)) setShowSkillCutIn(false);
+      if (crossed(1.95) && !cinematic) {
+        if (scene.hasGunpowder || scene.tactic === 'fire' || scene.mode==='bombard' || scene.mode==='raid') battleAudio.playExplosion(.3);
+        else if (!paintedFleet) battleAudio.playWarDrum(.26);
       }
-      if (elapsed >= 2.75) {
-        setShowSkillCutIn(false);
+      if (crossed(2.65) && !cinematic) {
+        if (!paintedFleet) battleAudio.playSteelClash(.18);
+        if (scene.hasGunpowder || scene.mode === 'bombard') battleAudio.playExplosion(.26);
       }
-      if (!firedBlast && elapsed >= 1.95) {
-        firedBlast = true;
-        if (
-          scene.hasGunpowder ||
-          scene.tactic === 'fire' ||
-          scene.mode === 'bombard' ||
-          scene.mode === 'raid'
-        ) {
-          battleAudio.playExplosion(0.3);
-        } else {
-          battleAudio.playWarDrum(0.26);
-        }
+      if (musicRef.current && paintedFleet) {
+        const audio = musicRef.current;
+        const wanted = at / TOTAL_DURATION * seconds;
+        if (audio.readyState >= 1 && Math.abs(audio.currentTime-wanted) > .23) audio.currentTime=wanted;
       }
-      if (!firedClash && elapsed >= 2.65) {
-        firedClash = true;
-        battleAudio.playSteelClash(0.18);
-        if (scene.hasGunpowder || scene.mode === 'bombard') {
-          battleAudio.playExplosion(0.26);
-        }
-      }
-      if (!firedOutcome && elapsed >= 4.4) {
-        firedOutcome = true;
-        const playerVictory = scene.isPlayerDefending ? !scene.attackerWon : scene.attackerWon;
-        battleAudio.playOutcomeHorn(playerVictory, 0.2);
+      if (!outcomeSoundPlayed && at >= (cinematic ? TOTAL_DURATION : 4.4)) {
+        outcomeSoundPlayed = true;
+        battleAudio.playOutcomeHorn(scene.isPlayerDefending ? !scene.attackerWon : scene.attackerWon, .2);
         setCompleted(true);
       }
-
-      if (elapsed < TOTAL_DURATION) {
-        rafId = requestAnimationFrame(step);
+      if (at===TOTAL_DURATION) {
+        if (cinematic && rememberFleetIntroduction(key)) notifySeen.current?.();
+        return;
       }
+      frame=requestAnimationFrame(step);
     };
-
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [scene, webglFailed, initialElapsed, cutInHero]);
+    frame=requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [scene, cutInHero]);
 
   useEffect(() => {
-    if (!webglFailed) return;
+    const audio=musicRef.current;
+    if (!audio) return;
+    audio.playbackRate=speed;
+    audio.muted=muted;
+    if (!muted && elapsedRef.current < TOTAL_DURATION) void audio.play().catch(()=>{});
+    return () => audio.pause();
+  }, [speed, muted, long, painted, fleet]);
+
+  useEffect(() => {
+    if (stillLand || (painted && fleet) || (!painted && !webglFailed)) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -379,18 +395,15 @@ export function WarSceneModal({
     const projectiles: Projectile[] = [];
     const particles: Particle[] = [];
 
-    let elapsed = initialElapsed;
+    let elapsed = elapsedRef.current;
     let lastTs = performance.now();
     let rafId = 0;
     let shake = 0;
 
-    // Audio & event triggers
-    let firedDrum1 = initialElapsed >= 0.05;
-    let firedVolley = initialElapsed >= 0.65;
-    let firedSkill = initialElapsed >= 1.35;
-    let firedBlast = initialElapsed >= 1.95;
-    let firedClash = initialElapsed >= 2.65;
-    let firedOutcome = initialElapsed >= 4.4;
+    let firedVolley = elapsed >= .65;
+    let firedBlast = elapsed >= 1.95;
+    let firedClash = elapsed >= 2.65;
+    let firedOutcome = elapsed >= 4.4;
 
     const spawnBurst = (x: number, y: number, color: string, count: number, power = 1) => {
       for (let i = 0; i < count; i++) {
@@ -427,17 +440,17 @@ export function WarSceneModal({
     };
 
     // If started at a non-zero timestamp (e.g. visual preview), fast-forward formations & battle VFX
-    if (initialElapsed > 0) {
-      const moveProgress = Math.min(1, initialElapsed / 2.2);
+    if (elapsed > 0) {
+      const moveProgress = Math.min(1, elapsed / 2.2);
       for (const u of units) {
         u.x = u.x + (u.targetX - u.x) * moveProgress;
         u.y = u.y + (u.targetY - u.y) * moveProgress;
-        if (initialElapsed > 2.65) {
+        if (elapsed > 2.65) {
           const pushDir = scene.attackerWon ? 1 : -1;
-          u.x += pushDir * Math.min(1.8, initialElapsed - 2.65) * 26;
+          u.x += pushDir * Math.min(1.8, elapsed - 2.65) * 26;
         }
       }
-      if (initialElapsed >= 1.4 && initialElapsed < 4.4) {
+      if (elapsed >= 1.4 && elapsed < 4.4) {
         spawnVolley(true, scene.hasGunpowder || scene.tactic === 'fire' ? 'firebomb' : 'arrow', 10);
         spawnVolley(true, 'arrow', 18);
         spawnVolley(false, 'arrow', 12);
@@ -761,70 +774,30 @@ export function WarSceneModal({
       const rawDt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const dt = rawDt * speedRef.current;
-      elapsed = Math.min(TOTAL_DURATION, elapsed + dt);
-      const pct = elapsed / TOTAL_DURATION;
-      setProgress(pct);
+      elapsed = elapsedRef.current;
 
-      // Choreographed Audio + VFX Triggers
-      if (!firedDrum1 && elapsed >= 0.05) {
-        firedDrum1 = true;
-        battleAudio.playWarDrum(0.32);
-      }
-      if (!firedVolley && elapsed >= 0.65) {
-        firedVolley = true;
-        battleAudio.playArrowVolley(0.16);
-        spawnVolley(true, scene.mode === 'discord' ? 'discord' : 'arrow', 22);
-        spawnVolley(false, 'arrow', 14);
-      }
-      if (!firedSkill && elapsed >= 1.35) {
-        firedSkill = true;
-        if (cutInHero || scene.skillTriggered) {
-          setShowSkillCutIn(true);
-          battleAudio.playSkillSurge(0.24);
-        }
-      }
-      if (elapsed >= 2.7) {
-        setShowSkillCutIn(false);
+      if (!firedVolley && elapsed >= .65) {
+        firedVolley=true;
+        spawnVolley(true,scene.mode === 'discord' ? 'discord' : 'arrow',22);
+        spawnVolley(false,'arrow',14);
       }
       if (!firedBlast && elapsed >= 1.95) {
-        firedBlast = true;
-        if (
-          scene.hasGunpowder ||
-          scene.tactic === 'fire' ||
-          scene.mode === 'bombard' ||
-          scene.mode === 'raid'
-        ) {
-          battleAudio.playExplosion(0.3);
-          spawnVolley(true, 'firebomb', 9);
-          shake = 10;
-        } else {
-          battleAudio.playWarDrum(0.26);
-          spawnVolley(true, 'arrow', 18);
-        }
+        firedBlast=true;
+        if (scene.hasGunpowder || scene.tactic === 'fire' || scene.mode==='bombard' || scene.mode==='raid') {
+          spawnVolley(true,'firebomb',9);
+          shake=10;
+        } else spawnVolley(true,'arrow',18);
       }
       if (!firedClash && elapsed >= 2.65) {
-        firedClash = true;
-        battleAudio.playSteelClash(0.18);
-        shake = Math.max(shake, 8);
-        spawnBurst(500, 260, '#f97316', 32, 1.2);
-        spawnBurst(660, 235, '#fbbf24', 24, 1.0);
-        if (scene.hasGunpowder || scene.mode === 'bombard') {
-          battleAudio.playExplosion(0.26);
-          spawnBurst(680, 220, '#c2432f', 44, 1.5);
-        }
+        firedClash=true;
+        shake=Math.max(shake,8);
+        spawnBurst(500,260,'#f97316',32,1.2);
+        spawnBurst(660,235,'#fbbf24',24,1.0);
+        if (scene.hasGunpowder || scene.mode==='bombard') spawnBurst(680,220,'#c2432f',44,1.5);
       }
       if (!firedOutcome && elapsed >= 4.4) {
-        firedOutcome = true;
-        const playerVictory = scene.isPlayerDefending ? !scene.attackerWon : scene.attackerWon;
-        battleAudio.playOutcomeHorn(playerVictory, 0.2);
-        spawnBurst(
-          scene.attackerWon ? 710 : 320,
-          170,
-          scene.attackerWon ? atkPal.light : defPal.light,
-          42,
-          1.3
-        );
-        setCompleted(true);
+        firedOutcome=true;
+        spawnBurst(scene.attackerWon?710:320,170,scene.attackerWon?atkPal.light:defPal.light,42,1.3);
       }
 
       // Advance units
@@ -1002,7 +975,7 @@ export function WarSceneModal({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [scene, webglFailed, initialElapsed, cutInHero]);
+  }, [scene, webglFailed, painted, fleet, stillLand]);
 
   const isConquestMode =
     scene.mode === 'assault' || scene.mode === 'pincer' || scene.mode === 'river_strike';
@@ -1024,10 +997,12 @@ export function WarSceneModal({
   const defCss = FACTION_COLOR[scene.defenderFaction].main;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0a0806] flex flex-col">
+    <div className="painted-theater fixed inset-0 z-50 bg-[#0a0806] flex flex-col">
+      {painted && fleet && <audio key={long ? 'first' : 'short'} ref={musicRef}
+        src={BATTLE_ART + (long ? 'river.ogg' : 'river-short.ogg')} preload="auto" hidden />}
       <div className="ink-panel border-x-0 border-t-0 w-full flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* Top Live Battlefield HUD */}
-        <div className="px-4 py-3 bg-slate-950/85 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="theater-hud px-4 py-3 bg-slate-950/85 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {scene.attackerHero && <HeroAvatar hero={scene.attackerHero} size="sm" showLevel />}
             <div>
@@ -1081,6 +1056,7 @@ export function WarSceneModal({
             {scene.defenderHero && <HeroAvatar hero={scene.defenderHero} size="sm" showLevel />}
           </div>
 
+          <VisualThemeSwitch lang={lang} />
           {/* Playback Controls: Mute, 1x/2x Speed, Skip */}
           <div className="flex items-center gap-1.5">
             <button
@@ -1105,7 +1081,7 @@ export function WarSceneModal({
             </button>
             <button
               type="button"
-              onClick={onFinish}
+              onClick={leaveTheater}
               className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer"
             >
               <SkipForward className="w-3.5 h-3.5" />
@@ -1116,7 +1092,9 @@ export function WarSceneModal({
 
         {/* Real-Time 3D WebGL Instanced Battle Diorama (with 2D Canvas fallback) */}
         <div className="flex-1 relative min-h-0 flex items-center justify-center bg-[#0a0806] overflow-hidden">
-          {!webglFailed ? (
+          {painted && fleet ? (
+            <RiverWarStage scene={scene} progress={progress} long={long} lang={lang} attackerFromRight={Boolean(fromCity && targetCity && fromCity.x > targetCity.x)} />
+          ) : !webglFailed && !painted ? (
             <WarStage3D
               scene={scene}
               state={state}
@@ -1139,7 +1117,7 @@ export function WarSceneModal({
                         : '/art/bg_plains_siege.jpg'
                 }
                 alt="Battlefield Panorama"
-                style={{ transform: `scale(${(1 + progress * 0.065).toFixed(4)})` }}
+                style={{ transform: stillLand ? undefined : `scale(${(1 + progress * 0.065).toFixed(4)})` }}
                 className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center theme-art-grade transition-transform duration-150"
               />
               <canvas
@@ -1202,7 +1180,7 @@ export function WarSceneModal({
 
           {/* Verdict: a seal comes down, then the ledger counts the cost */}
           {completed && (
-            <div className="absolute inset-0 z-30 bg-[#0a0806]/72 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center">
+            <div className="theater-verdict absolute inset-0 z-30 bg-[#0a0806]/72 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center">
               <div className="anim-rise flex items-center gap-5">
                 <Seal
                   char={
@@ -1423,7 +1401,7 @@ export function WarSceneModal({
               </div>
 
               <button
-                onClick={onFinish}
+                onClick={leaveTheater}
                 className="anim-rise [animation-delay:320ms] mt-6 px-7 py-2.5 rounded-md btn-gold text-sm cursor-pointer"
               >
                 {lang === 'zh' ? '查看详细战报' : 'Continue to report'}

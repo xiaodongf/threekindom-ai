@@ -1,0 +1,4 @@
+{ "url": "http://localhost:5173/?faction=shu&lang=en&demoCity=jiangling&cityDebug=1&demoScene=riot,breached&demoSeason=autumn", "port": 9353, "steps": [
+  { "wait": 9000, "shot": "/home/xiaodong/workspace/threekindom-ai/research_notes/Strategy game graphic detail study/captures/city_myth_jiangling_riot_breached_autumn.png" },
+  { "eval": "(()=>{const c=window.__city; if(!c) return 'no hook'; let meshes=0, inst=0, sprites=0, lights=0; c.scene.traverse(o=>{ if(o.isInstancedMesh)inst++; else if(o.isMesh)meshes++; else if(o.isSprite) sprites++; else if(o.isLight) lights++; }); return {buildMs:Math.round(c.getBuildMs()), meshes, inst, sprites, lights, gl:window.__glStats()}})()", "log": "jiangling riot stats" }
+]}
