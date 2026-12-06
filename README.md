@@ -87,5 +87,6 @@ Address parameters for looking at one thing at a time (nothing is saved):
 | `?quality=low` / `medium` / `high` | Preview a graphics-quality tier (the saved choice is in Settings) |
 | `?tone=aces` / `agx` / `neutral` | Preview a tone-mapping curve (ACES is what ships) |
 | `?fxOff=env,fog,ao,contact` | Switch off ambient sky light, height fog, baked occlusion or contact shadows |
+| `?fxOff=relief,dof,rays,ink` | Switch off the map's baked relief shadows, depth of field, the painted sun's glow or ink outlines (the last three also have switches in Settings) |
 
 `npm run capture -- --label themes --themes classic,river-ink` captures the two covers, atlases, Jiangling cities, tactical boards, mounted duels and fleet encounters. Use `--timing` or `--motion` to compare their rendering. To package new painted artwork, run `npm run optimize:art -- --river-source <master-directory>` with PNG or JPEG masters organized by scene. The resulting WebP files preserve sprite transparency.

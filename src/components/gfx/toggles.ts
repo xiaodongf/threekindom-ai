@@ -4,9 +4,11 @@
  * `?fxOff=ao,fog` in the page address turns the named effects off for that visit, so a capture
  * with and without an effect can be compared and its cost measured. Names: `env` (image-based
  * ambient light), `fog` (height fog and model haze), `ao` (baked vertex occlusion),
- * `contact` (contact shadows). Nothing is saved; without the parameter everything is on.
+ * `contact` (contact shadows), `relief` (the campaign map's baked sun shadows and sky
+ * occlusion), `dof` (depth of field), `rays` (glow from the painted sun), `ink` (brush outlines).
+ * Nothing is saved; without the parameter everything the player's settings allow is on.
  */
-export type FxName = 'env' | 'fog' | 'ao' | 'contact';
+export type FxName = 'env' | 'fog' | 'ao' | 'contact' | 'relief' | 'dof' | 'rays' | 'ink';
 
 let off: Set<string> | null = null;
 

@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
  * Graphics quality.
  *
  * One setting governs what the four 3D scenes (campaign map, city, duel, war theater) spend:
- * resolution, antialiasing, bloom size, shadow detail and crowd size. `auto` picks a
+ * resolution, antialiasing, bloom size, shadow detail, crowd size and whether the lens effects run. `auto` picks a
  * tier from the graphics card the browser reports; the player can override it in Settings, and
  * `?quality=low|medium|high` previews a tier without saving it.
  *
@@ -29,6 +29,13 @@ export interface QualitySettings {
   shadowMapStatic: number;
   /** Multiplier on crowd sizes: spectators, rank and file */
   crowd: number;
+  /**
+   * Depth of field and the painted sun's glow: one full-screen pass of up to 88 texture reads a
+   * pixel. Ink outlines read only five and stay on every tier.
+   */
+  lens: boolean;
+  /** Edge of the campaign map's baked sun-shadow and sky texture (baked once, read once a pixel) */
+  reliefLight: number;
 }
 
 const TIERS: Record<QualityTier, QualitySettings> = {
@@ -40,6 +47,8 @@ const TIERS: Record<QualityTier, QualitySettings> = {
     shadowMapLive: 1024,
     shadowMapStatic: 1024,
     crowd: 0.6,
+    lens: false,
+    reliefLight: 512,
   },
   medium: {
     tier: 'medium',
@@ -49,6 +58,8 @@ const TIERS: Record<QualityTier, QualitySettings> = {
     shadowMapLive: 2048,
     shadowMapStatic: 2048,
     crowd: 1,
+    lens: true,
+    reliefLight: 1024,
   },
   high: {
     tier: 'high',
@@ -58,6 +69,8 @@ const TIERS: Record<QualityTier, QualitySettings> = {
     shadowMapLive: 2048,
     shadowMapStatic: 4096,
     crowd: 1,
+    lens: true,
+    reliefLight: 1024,
   },
 };
 

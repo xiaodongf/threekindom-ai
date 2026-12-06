@@ -6,6 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { DisposeBag } from './duelGeometry3D.js';
+import { createDepthTarget, DepthFxPass, type DepthFxOptions } from '../gfx/depthFx.js';
 import {
   createDustPuffTexture,
   createGlowTexture,
@@ -95,6 +96,8 @@ export interface DuelPostFx {
   setMyth(on: boolean): void;
   grade: ShaderPass;
   bloom: UnrealBloomPass;
+  /** Depth of field, sun glow and ink outlines, when the scene asked for any of them */
+  depthFx: DepthFxPass | null;
   dispose(): void;
 }
 
@@ -105,6 +108,8 @@ export interface PostFxOptions {
   bloomScale?: number;
   /** Whether the dark mythic grade is on. Default: the saved look. */
   myth?: boolean;
+  /** Effects that read the depth buffer, and how strongly; needs a perspective camera */
+  depthFx?: DepthFxOptions | null;
 }
 
 // Half a display step of noise, added after tone mapping: it breaks the banding that an 8-bit
@@ -124,12 +129,18 @@ export function createDuelPostFx(
   const dpr = renderer.getPixelRatio();
   const samples = options.samples ?? 4;
   const bloomScale = options.bloomScale ?? 1;
-  const target = new THREE.WebGLRenderTarget(width * dpr, height * dpr, {
-    type: THREE.HalfFloatType,
-    samples: renderer.capabilities.isWebGL2 ? samples : 0,
-  });
+  const wantDepth = !!options.depthFx && (options.depthFx.dof || options.depthFx.rays || options.depthFx.ink) && (camera as THREE.PerspectiveCamera).isPerspectiveCamera;
+  const msaa = renderer.capabilities.isWebGL2 ? samples : 0;
+  const target = wantDepth
+    ? createDepthTarget(width * dpr, height * dpr, msaa)
+    : new THREE.WebGLRenderTarget(width * dpr, height * dpr, { type: THREE.HalfFloatType, samples: msaa });
   const composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(scene, camera));
+  const depthFx = wantDepth ? new DepthFxPass(camera as THREE.PerspectiveCamera, options.depthFx!) : null;
+  if (depthFx) {
+    depthFx.setPixelRatio(dpr);
+    composer.addPass(depthFx);
+  }
   const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.28, 0.55, 1.18);
   composer.addPass(bloom);
   const grade = new ShaderPass(GradeShader);
@@ -151,7 +162,11 @@ export function createDuelPostFx(
   return {
     grade,
     bloom,
-    render: () => composer.render(),
+    depthFx,
+    render: () => {
+      depthFx?.refresh();
+      composer.render();
+    },
     setSize: (w, h) => {
       cssWidth = w;
       cssHeight = h;
@@ -161,6 +176,7 @@ export function createDuelPostFx(
     setPixelRatio: (next) => {
       pixelRatio = next;
       composer.setPixelRatio(next);
+      depthFx?.setPixelRatio(next);
       fitBloom();
     },
     setMyth: (on) => {
@@ -168,6 +184,8 @@ export function createDuelPostFx(
     },
     dispose: () => {
       bloom.dispose();
+      depthFx?.dispose();
+      target.depthTexture?.dispose();
       grade.dispose();
       output.dispose();
       composer.dispose();

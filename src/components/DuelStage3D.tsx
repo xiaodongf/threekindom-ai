@@ -443,10 +443,26 @@ export function DuelStage3D({
     const vfx = createDuelVfx(scene, bag, look.dust, look.ember);
     const leftRibbon = vfx.createRibbon();
     const rightRibbon = vfx.createRibbon();
+    // The lens holds the two generals and softens the ring behind them; ink rims the figures
     const post = createDuelPostFx(renderer, scene, camera, width, height, {
       samples: quality.msaaSamples,
       bloomScale: quality.bloomScale,
+      depthFx: {
+        dof: true,
+        rays: true,
+        ink: true,
+        lens: quality.lens,
+        aperture: 1.5,
+        maxBlur: 10,
+        focusRange: 0.12,
+        inkStrength: 0.7,
+        raysStrength: 3.4,
+        // The painted backdrop stands 46 from the ring's centre; nothing in the ring is this far
+        skyFrom: 34,
+      },
     });
+    // The painted sky's own sun, not the light rig's, is where the shafts come from
+    post.depthFx?.findSunOnScreen(true);
     const grade = post.grade.uniforms;
 
     // Fog that lies on the ground and takes its far colour from the painted horizon, so the
@@ -943,6 +959,10 @@ export function DuelStage3D({
         setChronoTint(roundedCh);
       }
 
+      if (post.depthFx) {
+        post.depthFx.setFocus(camera.position.distanceTo(camLook));
+        post.depthFx.setSun(sunDir);
+      }
       post.render();
       if (!revealed) {
         revealed = true;

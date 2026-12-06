@@ -28,6 +28,9 @@ import { getQuality, useQualityTier } from '../utils/quality.js';
 import { DisposeBag } from './duel/duelGeometry3D.js';
 import { createDistanceHaze } from './gfx/heightFog.js';
 import { createSceneEnvironment } from './gfx/sceneEnvironment.js';
+import { createMapPostFx, type MapPostFx } from './gfx/depthFx.js';
+import { fxOn } from './gfx/toggles.js';
+import { bakeTerrainLight, type TerrainLight } from './map/terrainLight.js';
 import { buildMapArmy, buildMarchArrow, type MapArmy, type MarchArrow } from './map/mapArmy.js';
 import {
   cityLabelHeight,
@@ -225,6 +228,9 @@ export function WebGLStrategyMap({
     let rafId = 0;
     const bag = new DisposeBag();
     let army: MapArmy | null = null;
+    // Sun shadows and open sky baked into the relief, and a chain with a tilt-shift lens
+    let terrainLight: TerrainLight | null = null;
+    let post: MapPostFx | null = null;
 
     // Never above 1.5: the terrain shader is the costliest thing the game draws per pixel
     let pixelRatio = Math.min(1.5, getQuality().pixelRatioCap, window.devicePixelRatio || 1);
@@ -309,6 +315,18 @@ export function WebGLStrategyMap({
     });
     scene.environment = environment.texture;
     scene.environmentIntensity = myth ? 0.5 : 0.45;
+
+    // The lens goes through its own chain; while it is off (switched off, or the Low tier) the
+    // map draws straight to the canvas as before
+    if (getQuality().lens) {
+      post = createMapPostFx(renderer, scene, camera, width, height, {
+        dof: true,
+        lens: true,
+        maxBlur: 7,
+        focusRange: 0.1,
+        samples: Math.max(2, getQuality().msaaSamples),
+      });
+    }
 
     // The terrain shader hazes its own far ground; this gives the models standing on it the
     // same haze, in the colour that ground ends up on screen under each look
@@ -510,6 +528,7 @@ export function WebGLStrategyMap({
       camera.fov = Math.max(30, Math.min(58, fov));
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      post?.setSize(w, h);
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
@@ -567,6 +586,42 @@ export function WebGLStrategyMap({
         });
       };
       for (const city of initialCities) placeCity(city);
+      if (fxOn('relief')) {
+        // The cities are drawn into the bake at their close-up size, standing on unflattened ground,
+        // whatever the view is doing to them when it runs
+        const poseCities = () => {
+          const saved = [...markers.values()].map((m) => ({
+            m,
+            y: m.root.position.y,
+            scale: m.model.scale.x,
+            visible: m.model.visible,
+          }));
+          for (const { m } of saved) {
+            m.root.position.y = m.baseY;
+            m.model.scale.setScalar(CITY_SCALE_NEAR);
+            m.model.visible = true;
+            m.root.updateMatrixWorld(true);
+          }
+          return {
+            models: saved.map(({ m }) => m.model),
+            restore: () => {
+              for (const { m, y, scale, visible } of saved) {
+                m.root.position.y = y;
+                m.model.scale.setScalar(scale);
+                m.model.visible = visible;
+                m.root.updateMatrixWorld(true);
+              }
+            },
+          };
+        };
+        terrainLight = bakeTerrainLight(renderer, scene, world.heightTex, poseCities, getQuality().reliefLight);
+        terrain.material.uniforms.uLight.value = terrainLight.texture;
+        terrain.material.uniforms.uLightOn.value = 1;
+      }
+      // Set when a city's model is rebuilt; the light round those cities is baked again once
+      // rebuilding settles (a turn's end can rebuild many at once)
+      let relightAt = -1;
+      const relightAround: Array<{ x: number; z: number }> = [];
 
       // Season drifting over the table: blossom, motes, leaves or snow
       const P = 150;
@@ -680,6 +735,14 @@ export function WebGLStrategyMap({
           api,
           fitDistance,
           getLevel: () => level,
+          // Bakes the relief light again, as a city's rebuild does (round the named cities)
+          relight: (ids?: string[]) =>
+            terrainLight?.rebake(
+              ids?.flatMap((id) => {
+                const r = markers.get(id)?.root.position;
+                return r ? [{ x: r.x, z: r.z }] : [];
+              })
+            ),
         };
       }
       const ownerOf = (id: string): FactionId =>
@@ -722,6 +785,7 @@ export function WebGLStrategyMap({
         if (frames === 160 && frameMsAcc / 120 > 24 && pixelRatio > 1) {
           pixelRatio = 1;
           renderer.setPixelRatio(pixelRatio);
+          post?.setPixelRatio(pixelRatio);
           handleResize();
         }
 
@@ -831,6 +895,8 @@ export function WebGLStrategyMap({
             marker.root.add(marker.model);
             marker.signature = sig;
             marker.labelLift = cityLabelHeight(city);
+            relightAt = elapsed + 0.4;
+            relightAround.push({ x: marker.root.position.x, z: marker.root.position.z });
           }
           marker.root.position.y = marker.baseY * relief;
           // Chief cities grow as the view pulls back; the others sink into ink dots
@@ -1016,7 +1082,25 @@ export function WebGLStrategyMap({
           drift.visible = false;
         }
 
-        renderer.render(scene, camera);
+        if (terrainLight && relightAt >= 0 && elapsed >= relightAt) {
+          relightAt = -1;
+          terrainLight.rebake(relightAround);
+          relightAround.length = 0;
+        }
+
+        const lensOn = post !== null && post.pass.refresh();
+        // Through the lens chain the terrain writes linear light and the output pass converts it
+        u.uLinearOut.value = lensOn ? 1 : 0;
+        if (post && lensOn) {
+          // Focus on the ground at the middle of the view; the lens opens a little as the camera
+          // comes down, and stays faint from high up, where it would blur the whole realm
+          const focus = camera.position.distanceTo(controls.target);
+          post.pass.setFocus(focus);
+          post.pass.uniforms.uAperture.value = 0.2 + 1.4 * (1 - THREE.MathUtils.smoothstep(focus, 34, 112));
+          post.render();
+        } else {
+          renderer.render(scene, camera);
+        }
 
         // City plaques follow their cities; positions are written straight to the DOM
         const w = renderer.domElement.clientWidth || width;
@@ -1098,6 +1182,8 @@ export function WebGLStrategyMap({
       controls.removeEventListener('change', rememberView);
       controls.dispose();
       army?.dispose();
+      terrainLight?.dispose();
+      post?.dispose();
       environment.dispose();
       bag.dispose();
       renderer.dispose();

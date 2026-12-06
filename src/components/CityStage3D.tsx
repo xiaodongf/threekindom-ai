@@ -115,10 +115,21 @@ export function CityStage3D({
     };
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
+    // A gentle tilt-shift: the district in view stays sharp, the near and far ground soften.
+    // The city has no painted sun in view, so no glow.
     const post = createDuelPostFx(renderer, scene, camera, width, height, {
       samples: quality.msaaSamples,
       bloomScale: quality.bloomScale,
       myth: live.current.spec.myth,
+      depthFx: {
+        dof: true,
+        ink: true,
+        lens: quality.lens,
+        aperture: 1.4,
+        maxBlur: 7,
+        focusRange: 0.12,
+        inkStrength: 0.6,
+      },
     });
     post.grade.uniforms.uVignette.value = 0.34;
     post.grade.uniforms.uSaturation.value = 1.04;
@@ -388,6 +399,7 @@ export function CityStage3D({
         world.setGlow(id, cur.selected === id ? 1 : hovered === id ? 0.6 : 0);
       }
       world.update(dt, elapsed, still);
+      post.depthFx?.setFocus(camera.position.distanceTo(controls.target));
       post.render();
 
       // Labels ride above their districts

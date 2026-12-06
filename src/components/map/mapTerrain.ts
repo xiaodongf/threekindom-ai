@@ -12,6 +12,13 @@ export const PAPER_RELIEF = 0.16;
 /** Most rings the ground can show at once: the chosen city and every city in reach. */
 const MAX_RINGS = 24;
 
+/** Stands in for the baked light until (unless) it exists: full sun, open sky. */
+const NO_LIGHT = (() => {
+  const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+  t.needsUpdate = true;
+  return t;
+})();
+
 /** A ring brushed round a city. Map coordinates; radius in world units. */
 export interface CityRing {
   x: number;
@@ -66,6 +73,12 @@ uniform float uLevel;
 uniform float uMyth;
 uniform float uFocusProvince;
 uniform vec3 uFaction[4];
+// Baked sunlight and open sky (terrainLight.ts): rg with the cities standing, ba bare land;
+// uLightOn 0 leaves them out
+uniform sampler2D uLight;
+uniform float uLightOn;
+// 1 when the map is drawn into a linear buffer for post-processing instead of to the canvas
+uniform float uLinearOut;
 
 varying vec2 vUv;
 varying vec3 vWorld;
@@ -281,6 +294,20 @@ void main() {
     col += vec3(0.085, 0.066, 0.02) * reachLand * uLevel * (0.55 + 0.45 * rimProvince);
   }
 
+  // Mountains throw soft shadows across the valleys, cities onto their ground,
+  // and folds that see less sky sit darker. Shadow takes the cool of the sky; paper keeps a
+  // light ink wash of it.
+  if (uLightOn > 0.0) {
+    // Most cities sink away on the province map, and their shadows go with them
+    vec4 baked = texture2D(uLight, uv);
+    vec2 lit = mix(baked.rg, baked.ba, uLevel);
+    float sunShade = mix(0.5, 0.22, uPaper) * (1.0 - lit.r) * land;
+    float skyShade = mix(0.55, 0.3, uPaper) * (1.0 - lit.g);
+    col *= 1.0 - skyShade;
+    col = mix(col, col * mix(vec3(0.46, 0.54, 0.70), vec3(0.62, 0.6, 0.58), uPaper), sunShade * uLightOn);
+    col *= 1.0 + lit.r * 0.1 * (1.0 - uPaper) * land;
+  }
+
   // Distance haze quietens the far edge in the terrain view
   float dist = length(cameraPosition - vWorld);
   float haze = (1.0 - exp(-dist * dist * 0.00004)) * (1.0 - uPaper) * 0.45;
@@ -335,6 +362,10 @@ void main() {
   float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
   col *= mix(0.7, 1.0, smoothstep(0.0, 0.035, edge));
 
+  if (uLinearOut > 0.0) {
+    col = max(col, vec3(0.0));
+    col = mix(col / 12.92, pow((col + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), col));
+  }
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -405,6 +436,9 @@ export function buildMapTerrain(
         uLevel: { value: 0 },
         uMyth: { value: isMythLook() ? 1 : 0 },
         uFocusProvince: { value: -1 },
+        uLight: { value: NO_LIGHT },
+        uLightOn: { value: 0 },
+        uLinearOut: { value: 0 },
         uFaction: {
           value: (['neutral', 'wei', 'shu', 'wu'] as FactionId[]).map((f) =>
             new THREE.Color(FACTION_PIGMENT[f]).convertLinearToSRGB()

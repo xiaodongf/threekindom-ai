@@ -14,7 +14,8 @@ import {
   type MotionPreference,
 } from '../utils/motion.js';
 import { setComfort, useComfort } from '../utils/comfort.js';
-import { getAutoTier, setQualityChoice, useQualityChoice, type QualityChoice } from '../utils/quality.js';
+import { getAutoTier, setQualityChoice, useQualityChoice, useQualityTier, type QualityChoice } from '../utils/quality.js';
+import { setSceneFx, useSceneFx } from '../utils/sceneFx.js';
 
 import { VisualThemeSwitch } from './ui/VisualThemeSwitch.js';
 
@@ -64,7 +65,9 @@ export function SettingsModal({
   const look = useArtLook();
   const theme = useVisualTheme();
   const quality = useQualityChoice();
+  const tier = useQualityTier();
   const comfort = useComfort();
+  const sceneFx = useSceneFx();
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -282,6 +285,46 @@ export function SettingsModal({
           </div>
         </div>
 
+        {/* Lens and brush: depth of field, the painted sun's glow and ink outlines in the 3D scenes */}
+        <div className="border-t border-white/10 pt-4">
+          <div className="text-xs font-semibold text-[#f5ecd7] mb-1">
+            {lang === 'zh' ? '镜头与笔墨' : 'Lens and brush'}
+          </div>
+          <p className="text-[11px] text-[#b8b2a2] mb-2">
+            {lang === 'zh'
+              ? '景深让镜头聚焦于武将与眼前的城池；日晕是画中落日的光；水墨描边为人物勾勒轮廓。'
+              : 'Depth of field keeps the lens on the generals and the ground in view; sun glow is the light of the painted sun; ink outlines brush round the figures.'}
+            {tier === 'low' &&
+              (lang === 'zh' ? '“低”画质下不显示景深与日晕。' : ' Low quality leaves out depth of field and sun glow.')}
+          </p>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { key: 'dof', en: 'Depth of field', zh: '景深' },
+                { key: 'rays', en: 'Sun glow', zh: '日晕' },
+                { key: 'ink', en: 'Ink outlines', zh: '水墨描边' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                role="switch"
+                aria-checked={sceneFx[opt.key]}
+                onClick={() => setSceneFx({ [opt.key]: !sceneFx[opt.key] })}
+                className={`py-1.5 rounded-md border text-xs font-semibold cursor-pointer ${
+                  sceneFx[opt.key]
+                    ? 'border-amber-300 bg-amber-400/15 text-amber-100'
+                    : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
+                }`}
+              >
+                {lang === 'zh' ? opt.zh : opt.en}
+                {' · '}
+                {sceneFx[opt.key] ? (lang === 'zh' ? '开' : 'On') : lang === 'zh' ? '关' : 'Off'}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Graphics quality: resolution, antialiasing, shadow detail and crowd size of the 3D scenes */}
         <div className="border-t border-white/10 pt-4">
           <div className="text-xs font-semibold text-[#f5ecd7] mb-1">
@@ -289,8 +332,8 @@ export function SettingsModal({
           </div>
           <p className="text-[11px] text-[#b8b2a2] mb-2">
             {lang === 'zh'
-              ? `决定三维场景的分辨率、抗锯齿、阴影精度与军阵规模。自动：按显卡选择（本机为“${TIER_NAME[getAutoTier()].zh}”）。`
-              : `Sets the resolution, antialiasing, shadow detail and crowd size of the 3D scenes. Auto picks by graphics card (${TIER_NAME[getAutoTier()].en} on this machine).`}
+              ? `决定三维场景的分辨率、抗锯齿、阴影精度、军阵规模，以及是否显示景深与日晕。自动：按显卡选择（本机为“${TIER_NAME[getAutoTier()].zh}”）。`
+              : `Sets the resolution, antialiasing, shadow detail and crowd size of the 3D scenes, and whether depth of field and sun glow run. Auto picks by graphics card (${TIER_NAME[getAutoTier()].en} on this machine).`}
           </p>
           <div className="grid grid-cols-4 gap-2">
             {QUALITY_OPTIONS.map((opt) => (

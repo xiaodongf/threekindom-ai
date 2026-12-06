@@ -1001,7 +1001,23 @@ export function WarStage3D({ scene, state, elapsedRef, onFallback }: WarStage3DP
       samples: quality.msaaSamples,
       bloomScale: quality.bloomScale,
       myth,
+      depthFx: {
+        dof: true,
+        rays: true,
+        ink: true,
+        lens: quality.lens,
+        aperture: 1.3,
+        maxBlur: 9,
+        focusRange: 0.14,
+        inkStrength: 0.6,
+        raysStrength: 3.0,
+        // The painted backdrop stands 52 from the field's centre, well behind the armies
+        skyFrom: 42,
+      },
     });
+    // The painted sky's own sun, not the light rig's, is where the shafts come from
+    post.depthFx?.findSunOnScreen(true);
+    const focusPoint = new THREE.Vector3();
     post.grade.uniforms.uVignette.value = myth ? 0.5 : 0.36;
     post.grade.uniforms.uSaturation.value = myth ? 1.02 : 1.05;
     if (!myth) post.bloom.strength = 0.16;
@@ -1372,9 +1388,11 @@ export function WarStage3D({ scene, state, elapsedRef, onFallback }: WarStage3DP
         camera.position.set(camX, camY, camZ);
         const lookX = isFortress && !isRiver ? 1.8 * chargeEase : 0.4 * (progress - 0.5);
         camera.lookAt(lookX, isRiver ? 1.1 : 1.75, -0.6);
+        focusPoint.set(lookX, isRiver ? 1.1 : 1.75, -0.6);
       } else {
         camera.position.set(0, isRiver ? 7.2 : 5.0, isRiver ? 20.5 : 16.5);
         camera.lookAt(0, isRiver ? 1.1 : 1.7, -0.5);
+        focusPoint.set(0, isRiver ? 1.1 : 1.7, -0.5);
       }
 
       // 9. Dark look atmosphere: mist banks drifting across the field, embers climbing off it
@@ -1402,6 +1420,10 @@ export function WarStage3D({ scene, state, elapsedRef, onFallback }: WarStage3DP
         emberGeo.attributes.position.needsUpdate = true;
       }
 
+      if (post.depthFx) {
+        post.depthFx.setFocus(camera.position.distanceTo(focusPoint));
+        post.depthFx.setSun(sunDir);
+      }
       post.render();
       rafId = requestAnimationFrame(renderFrame);
     };
