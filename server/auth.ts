@@ -91,17 +91,28 @@ export function extractRequestToken(req: Request): string | null {
   return cookies[SESSION_COOKIE_NAME] || null;
 }
 
-function setSessionCookie(res: Response, token: string): void {
+function isSecureRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  if (typeof forwardedProto === 'string') {
+    return forwardedProto.split(',')[0]?.trim().toLowerCase() === 'https';
+  }
+  return false;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const secure = isSecureRequest(req) ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${SESSION_MAX_AGE_SECONDS}`
   );
 }
 
-function clearSessionCookie(res: Response): void {
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isSecureRequest(req) ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0`
   );
 }
 
@@ -208,7 +219,7 @@ export function createAuthRouter(db: Database.Database): Router {
     }
     if (req.query.autoGuest === '1') {
       const { user, sessionToken } = createGuestAccount(db);
-      setSessionCookie(res, sessionToken);
+      setSessionCookie(req, res, sessionToken);
       res.json({ user, sessionToken });
       return;
     }
@@ -222,7 +233,7 @@ export function createAuthRouter(db: Database.Database): Router {
     }
     const body = (req.body || {}) as { displayName?: string; avatar?: TravelerAvatarId };
     const { user, sessionToken } = createGuestAccount(db, body);
-    setSessionCookie(res, sessionToken);
+    setSessionCookie(req, res, sessionToken);
     res.json({ user, sessionToken });
   });
 
@@ -295,7 +306,7 @@ export function createAuthRouter(db: Database.Database): Router {
     ).run(newId, username, displayName, avatar, pwHash, nowIso, nowIso);
 
     const sessionToken = createSessionForUser(db, newId);
-    setSessionCookie(res, sessionToken);
+    setSessionCookie(req, res, sessionToken);
     const created = db.prepare(`SELECT * FROM users WHERE id = ?`).get(newId) as UserRow;
     res.json({ user: rowToPublicUser(created), sessionToken });
   });
@@ -320,7 +331,7 @@ export function createAuthRouter(db: Database.Database): Router {
     }
 
     const sessionToken = createSessionForUser(db, row.id);
-    setSessionCookie(res, sessionToken);
+    setSessionCookie(req, res, sessionToken);
     res.json({ user: rowToPublicUser(row), sessionToken });
   });
 
@@ -328,7 +339,7 @@ export function createAuthRouter(db: Database.Database): Router {
     if (req.sessionTokenHash) {
       db.prepare(`DELETE FROM sessions WHERE token_hash = ?`).run(req.sessionTokenHash);
     }
-    clearSessionCookie(res);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 

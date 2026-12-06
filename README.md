@@ -90,3 +90,9 @@ Address parameters for looking at one thing at a time (nothing is saved):
 | `?fxOff=relief,dof,rays,ink` | Switch off the map's baked relief shadows, depth of field, the painted sun's glow or ink outlines (the last three also have switches in Settings) |
 
 `npm run capture -- --label themes --themes classic,river-ink` captures the two covers, atlases, Jiangling cities, tactical boards, mounted duels and fleet encounters. Use `--timing` or `--motion` to compare their rendering. To package new painted artwork, run `npm run optimize:art -- --river-source <master-directory>` with PNG or JPEG masters organized by scene. The resulting WebP files preserve sprite transparency.
+
+---
+
+## Deploying to Railway
+
+This project includes a production multi-stage [`Dockerfile`](./Dockerfile) auto-detected by [Railway](https://railway.com) with automatic SQLite persistence on Railway Volumes (`RAILWAY_VOLUME_MOUNT_PATH`). See [`DEPLOY.md`](./DEPLOY.md) for the full Railway Dashboard, CLI, volume, healthcheck, and environment variable setup guide.

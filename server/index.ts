@@ -5,12 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApiRouter } from './api.js';
+import { closeDefaultDb, resolveDatabasePath } from './db.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', createApiRouter());
 
@@ -22,8 +25,22 @@ export function createApp() {
   const distDir = distCandidates.find((d) => fs.existsSync(path.join(d, 'index.html')));
 
   if (distDir) {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          const normalized = filePath.split(path.sep).join('/');
+          if (normalized.endsWith('/index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      })
+    );
     app.get('/{*splat}', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
@@ -47,10 +64,40 @@ const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
 
 const app = createApp();
-app.listen(PORT, HOST, () => {
+const server = app.listen(PORT, HOST, () => {
   const lan = getLanAddress();
-  console.log(`[Three Kingdoms AI] Server running on http://localhost:${PORT}`);
+  console.log(`[Three Kingdoms AI] Server running on http://${HOST}:${PORT}`);
+  console.log(`[Three Kingdoms AI] SQLite database:  ${resolveDatabasePath()}`);
   if (lan && HOST === '0.0.0.0') {
     console.log(`[Three Kingdoms AI] Network access:   http://${lan}:${PORT}`);
   }
 });
+
+let shuttingDown = false;
+function shutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[Three Kingdoms AI] Received ${signal}, shutting down gracefully...`);
+
+  const forceTimer = setTimeout(() => {
+    server.closeAllConnections?.();
+    closeDefaultDb();
+    process.exit(0);
+  }, 5_000);
+  forceTimer.unref();
+
+  server.close(() => {
+    clearTimeout(forceTimer);
+    closeDefaultDb();
+    process.exit(0);
+  });
+
+  // Drain idle keep-alive sockets immediately and close long-lived SSE streams after 1s
+  server.closeIdleConnections?.();
+  setTimeout(() => {
+    server.closeAllConnections?.();
+  }, 1_000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

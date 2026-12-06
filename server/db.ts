@@ -4,9 +4,17 @@ import path from 'node:path';
 
 let defaultDb: Database.Database | null = null;
 
+export function resolveDatabasePath(customPath?: string): string {
+  if (customPath) return customPath;
+  const explicitPath = process.env.DB_PATH?.trim();
+  if (explicitPath) return explicitPath;
+  const railwayVolume = process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim();
+  if (railwayVolume) return path.join(railwayVolume, 'threekindoms.db');
+  return path.resolve(process.cwd(), 'data/threekindoms.db');
+}
+
 export function openDatabase(customPath?: string): Database.Database {
-  const resolvedPath =
-    customPath ?? process.env.DB_PATH ?? path.resolve(process.cwd(), 'data/threekindoms.db');
+  const resolvedPath = resolveDatabasePath(customPath);
 
   if (resolvedPath !== ':memory:') {
     fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
@@ -93,4 +101,14 @@ export function getDefaultDb(): Database.Database {
     defaultDb = openDatabase();
   }
   return defaultDb;
+}
+
+export function closeDefaultDb(): void {
+  if (defaultDb) {
+    try {
+      defaultDb.close();
+    } finally {
+      defaultDb = null;
+    }
+  }
 }

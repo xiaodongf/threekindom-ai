@@ -1,0 +1,28 @@
+# Dependencies & build outputs (rebuilt inside the container)
+node_modules
+dist
+dist-server
+coverage
+
+# Local database & environment secrets
+data
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+
+# Dev tooling, captures & non-runtime directories
+.git
+.gitignore
+.claude
+.vscode
+.idea
+captures
+reports
+research_notes
+scripts
+*.log
+.DS_Store
+README.md
+DEPLOY.md

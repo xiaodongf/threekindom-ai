@@ -11,7 +11,7 @@ import {
 import { buildSaveEnvelope, type SaveEnvelopeV1 } from '../src/game/saveSystem.js';
 import type { GameState } from '../src/game/types.js';
 import { createApiRouter } from './api.js';
-import { openDatabase } from './db.js';
+import { openDatabase, resolveDatabasePath } from './db.js';
 import type { MultiplayerRoomSummary } from './rooms.js';
 
 describe('Network Multi-User SQLite Server (Auth, Solo Cloud Saves & Shared Rooms)', () => {
@@ -277,5 +277,41 @@ describe('Network Multi-User SQLite Server (Auth, Solo Cloud Saves & Shared Room
     expect(resumed.data.room.myFaction).toBe('shu');
     expect(factionHasTech(resumed.data.state, 'wei', 'stirrups')).toBe(true);
     expect(factionHasTech(resumed.data.state, 'shu', 'gunpowder')).toBe(true);
+  });
+
+  it('supports deployment healthcheck, API 404 JSON, HTTPS proxy cookies, and Railway volume DB paths', async () => {
+    const health = await api<{ ok: boolean; service: string; persistence: string }>('/api/health');
+    expect(health.status).toBe(200);
+    expect(health.data).toEqual({ ok: true, service: 'threekindom-ai', persistence: 'sqlite' });
+
+    const missing = await api<{ error: string }>('/api/does-not-exist');
+    expect(missing.status).toBe(404);
+    expect(missing.data.error).toBe('API route not found');
+
+    const httpRes = await fetch(`${baseUrl}/api/auth/me?autoGuest=1`);
+    expect(httpRes.headers.get('set-cookie')).toContain('HttpOnly; SameSite=Lax; Max-Age=');
+    expect(httpRes.headers.get('set-cookie')).not.toContain('Secure');
+
+    const httpsRes = await fetch(`${baseUrl}/api/auth/me?autoGuest=1`, {
+      headers: { 'x-forwarded-proto': 'https' },
+    });
+    expect(httpsRes.headers.get('set-cookie')).toContain('HttpOnly; SameSite=Lax; Secure; Max-Age=');
+
+    const prevDbPath = process.env.DB_PATH;
+    const prevMount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+    try {
+      delete process.env.DB_PATH;
+      process.env.RAILWAY_VOLUME_MOUNT_PATH = '/data';
+      expect(resolveDatabasePath()).toBe('/data/threekindoms.db');
+
+      process.env.DB_PATH = '/custom/game.db';
+      expect(resolveDatabasePath()).toBe('/custom/game.db');
+      expect(resolveDatabasePath(':memory:')).toBe(':memory:');
+    } finally {
+      if (prevDbPath === undefined) delete process.env.DB_PATH;
+      else process.env.DB_PATH = prevDbPath;
+      if (prevMount === undefined) delete process.env.RAILWAY_VOLUME_MOUNT_PATH;
+      else process.env.RAILWAY_VOLUME_MOUNT_PATH = prevMount;
+    }
   });
 });

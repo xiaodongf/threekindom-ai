@@ -4,6 +4,9 @@
   "private": true,
   "description": "Three Kingdoms AI (三国志 AI) — Bilingual interactive grand strategy web game with pluggable LLM warlords & advisors",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "concurrently -n API,WEB -c yellow,cyan \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/index.ts",

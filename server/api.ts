@@ -25,7 +25,17 @@ export function createApiRouter(customDb?: Database.Database): Router {
   router.use(attachAuthMiddleware(db));
 
   router.get('/health', (_req, res) => {
-    res.json({ ok: true, service: 'threekindom-ai', persistence: 'sqlite' });
+    try {
+      db.prepare('SELECT 1').get();
+      res.json({ ok: true, service: 'threekindom-ai', persistence: 'sqlite' });
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        service: 'threekindom-ai',
+        persistence: 'sqlite',
+        error: err instanceof Error ? err.message : 'Database unavailable',
+      });
+    }
   });
 
   router.use('/auth', createAuthRouter(db));
@@ -93,6 +103,10 @@ export function createApiRouter(customDb?: Database.Database): Router {
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'AI turn error' });
     }
+  });
+
+  router.use((_req, res) => {
+    res.status(404).json({ error: 'API route not found' });
   });
 
   return router;
