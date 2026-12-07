@@ -12,11 +12,13 @@ import {
 import type {
   AIRequestConfig,
   FactionId,
+  GameModeId,
   GameState,
   Language,
   MarchEvent,
   PlayableFactionId,
   Season,
+  TechId,
   TravelerAvatarId,
 } from '../game/types.js';
 
@@ -39,6 +41,7 @@ export interface RoomSeatInfo {
   userId: string | null;
   playerName: string;
   avatar: TravelerAvatarId;
+  loadoutTech?: TechId | null;
   online: boolean;
 }
 
@@ -47,10 +50,16 @@ export interface MultiplayerRoomSummary {
   name: string;
   hostUserId: string;
   status: 'lobby' | 'active' | 'finished';
+  scenarioId: string;
+  mode: GameModeId;
+  turnTimerSeconds: number | null;
+  turnDeadlineAt: string | null;
   activeFaction: PlayableFactionId;
   stateVersion: number;
   year: number;
   season: Season;
+  month?: number;
+  maxTurns: number | null;
   turn: number;
   winner: PlayableFactionId | null;
   cityCounts: Record<FactionId, number>;
@@ -65,6 +74,7 @@ export interface RoomUpdateEventPayload {
   stateVersion: number;
   activeFaction: PlayableFactionId;
   turnEnded?: boolean;
+  timedOut?: boolean;
   latestMarch?: MarchEvent | null;
 }
 
@@ -393,6 +403,9 @@ export async function listMultiplayerRooms(): Promise<{
 
 export async function createMultiplayerRoom(payload: {
   name?: string;
+  scenarioId?: string;
+  turnTimerSeconds?: number | null;
+  loadoutTech?: TechId | null;
   hostFaction: PlayableFactionId;
   seatConfig?: Partial<Record<PlayableFactionId, 'human' | 'ai'>>;
   playerName?: string;
@@ -450,6 +463,62 @@ export async function configureMultiplayerSeat(
     }
   );
   return res.room;
+}
+
+export async function configureMultiplayerLoadout(
+  code: string,
+  faction: PlayableFactionId,
+  loadoutTech: TechId
+): Promise<MultiplayerRoomSummary> {
+  const res = await apiFetch<{ room: MultiplayerRoomSummary }>(
+    `/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/loadout`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ faction, loadoutTech }),
+    }
+  );
+  return res.room;
+}
+
+export async function configureMultiplayerRoom(
+  code: string,
+  payload: { turnTimerSeconds: number | null }
+): Promise<MultiplayerRoomSummary> {
+  const res = await apiFetch<{ room: MultiplayerRoomSummary }>(
+    `/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/config`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+  return res.room;
+}
+
+export async function claimMultiplayerTurnTimeout(
+  code: string,
+  payload?: { aiConfig?: AIRequestConfig; language?: Language }
+): Promise<{ room: MultiplayerRoomSummary; state: GameState }> {
+  const cleanAi: AIRequestConfig | undefined = payload?.aiConfig
+    ? {
+        provider: payload.aiConfig.provider,
+        ...(payload.aiConfig.model ? { model: payload.aiConfig.model } : {}),
+        ...(payload.aiConfig.baseUrl ? { baseUrl: payload.aiConfig.baseUrl } : {}),
+      }
+    : undefined;
+  const res = await apiFetch<{ room: MultiplayerRoomSummary; state: unknown }>(
+    `/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/timeout`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        aiConfig: cleanAi,
+        language: payload?.language,
+      }),
+    }
+  );
+  return {
+    room: res.room,
+    state: validateAndHydrateGameState(res.state),
+  };
 }
 
 export async function leaveMultiplayerRoom(

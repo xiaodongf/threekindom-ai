@@ -223,6 +223,11 @@ export function FactionSelect({
                   <span>
                     {zh ? `联机战局 #${resumeMpRoom.code}` : `Multiplayer #${resumeMpRoom.code}`}
                   </span>
+                  {resumeMpRoom.mode === 'theater_campaign' && (
+                    <span className="px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-200 border border-rose-400/40 text-[10px]">
+                      {tLoc(getScenarioDefinition(resumeMpRoom.scenarioId).shortTitle, lang)}
+                    </span>
+                  )}
                   {resumeMpRoom.myFaction === resumeMpRoom.activeFaction &&
                     resumeMpRoom.status === 'active' && (
                       <span className="px-1.5 py-0.2 rounded bg-amber-400/25 text-amber-100 border border-amber-300/60 text-[10px]">
@@ -232,9 +237,13 @@ export function FactionSelect({
                 </div>
                 <div className="text-xs text-slate-200 truncate">
                   <span className="font-bold text-slate-50">{resumeMpRoom.name}</span> ·{' '}
-                  {zh
-                    ? `${resumeMpRoom.year}年${SEASONS_TEXT[resumeMpRoom.season].zh}（第 ${resumeMpRoom.turn} 季）`
-                    : `${resumeMpRoom.year} AD ${SEASONS_TEXT[resumeMpRoom.season].en} (T${resumeMpRoom.turn})`}
+                  {resumeMpRoom.mode === 'theater_campaign' && typeof resumeMpRoom.month === 'number'
+                    ? zh
+                      ? `${resumeMpRoom.year}年${formatMonthName(resumeMpRoom.month, 'zh')}（第 ${resumeMpRoom.turn}/${resumeMpRoom.maxTurns ?? '?'} 月）`
+                      : `${formatMonthName(resumeMpRoom.month, 'en')} ${resumeMpRoom.year} AD (M${resumeMpRoom.turn}/${resumeMpRoom.maxTurns ?? '?'})`
+                    : zh
+                      ? `${resumeMpRoom.year}年${SEASONS_TEXT[resumeMpRoom.season].zh}（第 ${resumeMpRoom.turn} 季）`
+                      : `${resumeMpRoom.year} AD ${SEASONS_TEXT[resumeMpRoom.season].en} (T${resumeMpRoom.turn})`}
                 </div>
               </div>
             </div>

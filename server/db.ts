@@ -71,6 +71,9 @@ export function openDatabase(customPath?: string): Database.Database {
       name TEXT NOT NULL,
       host_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       status TEXT NOT NULL DEFAULT 'lobby',
+      scenario_id TEXT NOT NULL DEFAULT 'grand_214',
+      turn_timer_seconds INTEGER,
+      turn_started_at TEXT,
       active_faction TEXT NOT NULL DEFAULT 'wei',
       state_version INTEGER NOT NULL DEFAULT 0,
       summary_json TEXT NOT NULL DEFAULT '{}',
@@ -86,12 +89,25 @@ export function openDatabase(customPath?: string): Database.Database {
       user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       player_name TEXT NOT NULL DEFAULT '',
       avatar TEXT NOT NULL DEFAULT 'male',
+      loadout_tech TEXT,
       last_seen_at TEXT,
       PRIMARY KEY (room_id, faction)
     );
 
     CREATE INDEX IF NOT EXISTS idx_mp_room_players_user ON mp_room_players(user_id);
   `);
+
+  // Idempotent column migrations for pre-existing SQLite volumes (e.g., Railway persistent DBs)
+  const ensureColumn = (table: string, column: string, ddl: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+    }
+  };
+  ensureColumn('mp_rooms', 'scenario_id', `scenario_id TEXT NOT NULL DEFAULT 'grand_214'`);
+  ensureColumn('mp_rooms', 'turn_timer_seconds', `turn_timer_seconds INTEGER`);
+  ensureColumn('mp_rooms', 'turn_started_at', `turn_started_at TEXT`);
+  ensureColumn('mp_room_players', 'loadout_tech', `loadout_tech TEXT`);
 
   return db;
 }

@@ -1,4 +1,8 @@
 import express from 'express';
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -277,6 +281,225 @@ describe('Network Multi-User SQLite Server (Auth, Solo Cloud Saves & Shared Room
     expect(resumed.data.room.myFaction).toBe('shu');
     expect(factionHasTech(resumed.data.state, 'wei', 'stirrups')).toBe(true);
     expect(factionHasTech(resumed.data.state, 'shu', 'gunpowder')).toBe(true);
+  });
+
+  it('supports Turning Point theater rooms (Xiangfan 219), per-seat Chrono-Loadouts, and authoritative per-turn timers', async () => {
+    const regShu = await api<{ sessionToken: string }>('/api/auth/register', {
+      method: 'POST',
+      body: { username: 'guanyu_p1', password: 'shu219', displayName: 'Guan Yunchang' },
+    });
+    const regWei = await api<{ sessionToken: string }>('/api/auth/register', {
+      method: 'POST',
+      body: { username: 'caoren_p2', password: 'wei219', displayName: 'Cao Zixiao' },
+    });
+    const shuToken = regShu.data.sessionToken;
+    const weiToken = regWei.data.sessionToken;
+
+    // 1. Host creates a Xiangfan (219 AD) Turning Point room with a 2-minute turn timer and Gunpowder loadout
+    const created = await api<{ room: MultiplayerRoomSummary }>('/api/rooms', {
+      method: 'POST',
+      token: shuToken,
+      body: {
+        name: 'Xiangfan Blitz',
+        scenarioId: 'xiangfan_219',
+        turnTimerSeconds: 120,
+        loadoutTech: 'gunpowder',
+        hostFaction: 'shu',
+      },
+    });
+    expect(created.status).toBe(200);
+    const code = created.data.room.code;
+    expect(created.data.room.scenarioId).toBe('xiangfan_219');
+    expect(created.data.room.mode).toBe('theater_campaign');
+    expect(created.data.room.turnTimerSeconds).toBe(120);
+    expect(created.data.room.month).toBe(7);
+    expect(created.data.room.maxTurns).toBe(12);
+    expect(created.data.room.cityCounts).toEqual({ wei: 2, shu: 4, wu: 3, neutral: 0 });
+    expect(created.data.room.seats.shu.loadoutTech).toBe('gunpowder');
+
+    // 2. Wei joins and selects Optical Spyglasses; cannot alter Shu's loadout (403)
+    const joined = await api<{ room: MultiplayerRoomSummary }>(`/api/rooms/${code}/join`, {
+      method: 'POST',
+      token: weiToken,
+      body: { faction: 'wei' },
+    });
+    expect(joined.status).toBe(200);
+
+    const weiLoadout = await api<{ room: MultiplayerRoomSummary }>(`/api/rooms/${code}/loadout`, {
+      method: 'POST',
+      token: weiToken,
+      body: { faction: 'wei', loadoutTech: 'spyglass' },
+    });
+    expect(weiLoadout.status).toBe(200);
+    expect(weiLoadout.data.room.seats.wei.loadoutTech).toBe('spyglass');
+
+    const badLoadout = await api(`/api/rooms/${code}/loadout`, {
+      method: 'POST',
+      token: weiToken,
+      body: { faction: 'shu', loadoutTech: 'medicine' },
+    });
+    expect(badLoadout.status).toBe(403);
+
+    // Host configures Wu as AI with Medicine loadout, and toggles timer 300s -> 120s
+    await api(`/api/rooms/${code}/seat`, {
+      method: 'POST',
+      token: shuToken,
+      body: { faction: 'wu', seatType: 'ai' },
+    });
+    const wuLoadout = await api<{ room: MultiplayerRoomSummary }>(`/api/rooms/${code}/loadout`, {
+      method: 'POST',
+      token: shuToken,
+      body: { faction: 'wu', loadoutTech: 'medicine' },
+    });
+    expect(wuLoadout.status).toBe(200);
+    expect(wuLoadout.data.room.seats.wu.loadoutTech).toBe('medicine');
+
+    const timer5m = await api<{ room: MultiplayerRoomSummary }>(`/api/rooms/${code}/config`, {
+      method: 'POST',
+      token: shuToken,
+      body: { turnTimerSeconds: 300 },
+    });
+    expect(timer5m.status).toBe(200);
+    expect(timer5m.data.room.turnTimerSeconds).toBe(300);
+
+    const timer2m = await api<{ room: MultiplayerRoomSummary }>(`/api/rooms/${code}/config`, {
+      method: 'POST',
+      token: shuToken,
+      body: { turnTimerSeconds: 120 },
+    });
+    expect(timer2m.data.room.turnTimerSeconds).toBe(120);
+
+    // 3. Launch campaign -> 9 cities, independent starting Chrono-Loadouts, live turnDeadlineAt!
+    const started = await api<{ room: MultiplayerRoomSummary; state: GameState }>(
+      `/api/rooms/${code}/start`,
+      { method: 'POST', token: shuToken }
+    );
+    expect(started.status).toBe(200);
+    expect(Object.keys(started.data.state.cities)).toHaveLength(9);
+    expect(started.data.state.scenario?.scenarioId).toBe('xiangfan_219');
+    expect(started.data.room.activeFaction).toBe('wei');
+    expect(started.data.room.turnDeadlineAt).toBeTruthy();
+    expect(factionHasTech(started.data.state, 'wei', 'spyglass')).toBe(true);
+    expect(factionHasTech(started.data.state, 'shu', 'gunpowder')).toBe(true);
+    expect(factionHasTech(started.data.state, 'wu', 'medicine')).toBe(true);
+
+    // 4. Premature timeout claim is rejected with 409
+    const earlyTimeout = await api(`/api/rooms/${code}/timeout`, {
+      method: 'POST',
+      token: shuToken,
+    });
+    expect(earlyTimeout.status).toBe(409);
+
+    // 5. Once deadline passes, seated player can advance expired turn cleanly -> rotates Wei -> Shu!
+    const expiredIso = new Date(Date.now() - 130_000).toISOString();
+    db.prepare(`UPDATE mp_rooms SET turn_started_at = ? WHERE code = ?`).run(expiredIso, code);
+
+    const timedOut = await api<{ room: MultiplayerRoomSummary; state: GameState }>(
+      `/api/rooms/${code}/timeout`,
+      {
+        method: 'POST',
+        token: shuToken,
+        body: { aiConfig: { provider: 'heuristic' }, language: 'en' },
+      }
+    );
+    expect(timedOut.status).toBe(200);
+    expect(timedOut.data.room.activeFaction).toBe('shu');
+    expect(timedOut.data.state.playerFaction).toBe('shu');
+    expect(
+      timedOut.data.state.chronicle.some((c) => c.text.en.includes('Turn timer expired'))
+    ).toBe(true);
+
+    // 6. Shu ends turn -> AI Wu acts & calendar advances to Month 2 (Aug 219 AD) with turning-point event!
+    const shuEnd = await api<{ room: MultiplayerRoomSummary; state: GameState }>(
+      `/api/rooms/${code}/commit`,
+      {
+        method: 'POST',
+        token: shuToken,
+        body: {
+          expectedVersion: timedOut.data.room.stateVersion,
+          state: timedOut.data.state,
+          endTurn: true,
+          aiConfig: { provider: 'heuristic' },
+        },
+      }
+    );
+    expect(shuEnd.status).toBe(200);
+    expect(shuEnd.data.room.turn).toBe(2);
+    expect(shuEnd.data.room.month).toBe(8);
+    expect(shuEnd.data.room.activeFaction).toBe('wei');
+    expect(shuEnd.data.state.activeEvent?.id).toBe('xf_han_flood');
+  });
+
+  it('idempotently migrates a legacy SQLite database without scenario_id, turn_timer_seconds, or loadout_tech columns', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-legacy-db-'));
+    const dbPath = path.join(tmpDir, 'legacy.db');
+    try {
+      // Seed an old schema DB matching Pass 1 / pre-Pass 2 Railway volume
+      const raw = new Database(dbPath);
+      raw.exec(`
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          username TEXT COLLATE NOCASE,
+          display_name TEXT NOT NULL,
+          avatar TEXT NOT NULL DEFAULT 'male',
+          password_hash TEXT,
+          is_guest INTEGER NOT NULL DEFAULT 1,
+          prefs_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE mp_rooms (
+          id TEXT PRIMARY KEY,
+          code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          name TEXT NOT NULL,
+          host_user_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'lobby',
+          active_faction TEXT NOT NULL DEFAULT 'wei',
+          state_version INTEGER NOT NULL DEFAULT 0,
+          summary_json TEXT NOT NULL DEFAULT '{}',
+          state_json TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE mp_room_players (
+          room_id TEXT NOT NULL,
+          faction TEXT NOT NULL,
+          seat_type TEXT NOT NULL DEFAULT 'human',
+          user_id TEXT,
+          player_name TEXT NOT NULL DEFAULT '',
+          avatar TEXT NOT NULL DEFAULT 'male',
+          last_seen_at TEXT,
+          PRIMARY KEY (room_id, faction)
+        );
+        INSERT INTO users (id, display_name, created_at, updated_at) VALUES ('u1', 'Old Host', '2026-01-01', '2026-01-01');
+        INSERT INTO mp_rooms (id, code, name, host_user_id, created_at, updated_at)
+        VALUES ('r1', 'LEGACY', 'Old Campaign', 'u1', '2026-01-01', '2026-01-01');
+        INSERT INTO mp_room_players (room_id, faction, seat_type, user_id, player_name)
+        VALUES ('r1', 'shu', 'human', 'u1', 'Old Host');
+      `);
+      raw.close();
+
+      // Re-opening via openDatabase migrates cleanly and preserves existing room with default grand_214
+      const migrated = openDatabase(dbPath);
+      try {
+        const roomRow = migrated
+          .prepare(`SELECT scenario_id, turn_timer_seconds, turn_started_at FROM mp_rooms WHERE code = 'LEGACY'`)
+          .get() as { scenario_id: string; turn_timer_seconds: number | null; turn_started_at: string | null };
+        expect(roomRow).toEqual({
+          scenario_id: 'grand_214',
+          turn_timer_seconds: null,
+          turn_started_at: null,
+        });
+        const playerRow = migrated
+          .prepare(`SELECT loadout_tech FROM mp_room_players WHERE room_id = 'r1' AND faction = 'shu'`)
+          .get() as { loadout_tech: string | null };
+        expect(playerRow.loadout_tech).toBeNull();
+      } finally {
+        migrated.close();
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it('supports deployment healthcheck, API 404 JSON, HTTPS proxy cookies, and Railway volume DB paths', async () => {

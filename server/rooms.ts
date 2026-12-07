@@ -16,15 +16,22 @@ import {
   MAX_SAVED_CHRONICLE_ENTRIES,
   validateAndHydrateGameState,
 } from '../src/game/saveSystem.js';
+import {
+  DEFAULT_SCENARIO_ID,
+  buildScenarioInitialWorld,
+  getScenarioDefinition,
+} from '../src/game/scenarios/registry.js';
 import type {
   AIRequestConfig,
   FactionId,
+  GameModeId,
   GameState,
   Language,
   MarchEvent,
   PlayableFactionId,
   PlayerProfile,
   Season,
+  TechId,
   TravelerAvatarId,
 } from '../src/game/types.js';
 import { handleAITurnRequest } from './ai/registry.js';
@@ -32,6 +39,25 @@ import { requireAuthMiddleware } from './auth.js';
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PLAYABLE_FACTIONS: PlayableFactionId[] = ['wei', 'shu', 'wu'];
+export const ALLOWED_TURN_TIMER_SECONDS = [120, 300] as const;
+
+function normalizeTurnTimerSeconds(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === 0 || raw === '') return null;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (n === 120 || n === 300) return n;
+  return null;
+}
+
+function normalizeLoadoutTech(scenarioId: string, raw: unknown): TechId | null {
+  const def = getScenarioDefinition(scenarioId);
+  if (def.features.startingLoadoutPickCount <= 0 || def.features.startingLoadoutChoices.length === 0) {
+    return null;
+  }
+  if (typeof raw === 'string' && def.features.startingLoadoutChoices.includes(raw as TechId)) {
+    return raw as TechId;
+  }
+  return def.features.startingLoadoutChoices[0] ?? null;
+}
 
 export interface RoomSeatInfo {
   faction: PlayableFactionId;
@@ -39,6 +65,7 @@ export interface RoomSeatInfo {
   userId: string | null;
   playerName: string;
   avatar: TravelerAvatarId;
+  loadoutTech: TechId | null;
   online: boolean;
 }
 
@@ -47,10 +74,16 @@ export interface MultiplayerRoomSummary {
   name: string;
   hostUserId: string;
   status: 'lobby' | 'active' | 'finished';
+  scenarioId: string;
+  mode: GameModeId;
+  turnTimerSeconds: number | null;
+  turnDeadlineAt: string | null;
   activeFaction: PlayableFactionId;
   stateVersion: number;
   year: number;
   season: Season;
+  month?: number;
+  maxTurns: number | null;
   turn: number;
   winner: PlayableFactionId | null;
   cityCounts: Record<FactionId, number>;
@@ -65,6 +98,9 @@ interface RoomRow {
   name: string;
   host_user_id: string;
   status: 'lobby' | 'active' | 'finished';
+  scenario_id?: string | null;
+  turn_timer_seconds?: number | null;
+  turn_started_at?: string | null;
   active_faction: PlayableFactionId;
   state_version: number;
   summary_json: string;
@@ -80,12 +116,15 @@ interface SeatRow {
   user_id: string | null;
   player_name: string;
   avatar: string;
+  loadout_tech?: string | null;
   last_seen_at: string | null;
 }
 
 interface StoredStateSummary {
   year: number;
   season: Season;
+  month?: number;
+  maxTurns?: number | null;
   turn: number;
   winner: PlayableFactionId | null;
   cityCounts: Record<FactionId, number>;
@@ -157,14 +196,24 @@ function generateRoomCode(db: Database.Database): string {
   return crypto.randomUUID().slice(0, 6).toUpperCase();
 }
 
-function summarizeState(state: GameState | null): StoredStateSummary {
+function summarizeState(
+  state: GameState | null,
+  scenarioId: string = DEFAULT_SCENARIO_ID
+): StoredStateSummary {
   if (!state) {
+    const world = buildScenarioInitialWorld(scenarioId);
+    const counts: Record<FactionId, number> = { wei: 0, shu: 0, wu: 0, neutral: 0 };
+    for (const c of Object.values(world.cities)) {
+      counts[c.owner] = (counts[c.owner] ?? 0) + 1;
+    }
     return {
-      year: 214,
-      season: 'spring',
+      year: world.scenario.startYear,
+      season: world.scenario.startSeason,
+      ...(world.scenario.turnUnit === 'month' ? { month: world.scenario.startMonth ?? 1 } : {}),
+      maxTurns: world.scenario.victory.maxTurns,
       turn: 1,
       winner: null,
-      cityCounts: { wei: 14, shu: 7, wu: 7, neutral: 4 },
+      cityCounts: counts,
     };
   }
   const counts: Record<FactionId, number> = { wei: 0, shu: 0, wu: 0, neutral: 0 };
@@ -174,10 +223,21 @@ function summarizeState(state: GameState | null): StoredStateSummary {
   return {
     year: state.year,
     season: state.season,
+    ...(typeof state.scenario?.month === 'number' ? { month: state.scenario.month } : {}),
+    maxTurns: state.scenario?.maxTurns ?? null,
     turn: state.turn,
     winner: state.winner ?? null,
     cityCounts: counts,
   };
+}
+
+function computeTurnDeadline(row: RoomRow): string | null {
+  if (row.status !== 'active') return null;
+  const secs = normalizeTurnTimerSeconds(row.turn_timer_seconds);
+  if (!secs || !row.turn_started_at) return null;
+  const startedMs = Date.parse(row.turn_started_at);
+  if (!Number.isFinite(startedMs)) return null;
+  return new Date(startedMs + secs * 1000).toISOString();
 }
 
 function isRecentlySeen(lastSeenIso: string | null): boolean {
@@ -193,6 +253,11 @@ export function createRoomsRouter(db: Database.Database): Router {
   router.use(requireAuthMiddleware);
 
   function buildRoomSummary(row: RoomRow, viewerUserId: string): MultiplayerRoomSummary {
+    const scenarioId = getScenarioDefinition(row.scenario_id).id;
+    const scenarioDef = getScenarioDefinition(scenarioId);
+    const turnTimerSeconds = normalizeTurnTimerSeconds(row.turn_timer_seconds);
+    const turnDeadlineAt = computeTurnDeadline(row);
+
     const seatRows = db
       .prepare(`SELECT * FROM mp_room_players WHERE room_id = ?`)
       .all(row.id) as SeatRow[];
@@ -200,9 +265,9 @@ export function createRoomsRouter(db: Database.Database): Router {
     let storedSummary: StoredStateSummary;
     try {
       storedSummary = JSON.parse(row.summary_json) as StoredStateSummary;
-      if (!storedSummary?.cityCounts) storedSummary = summarizeState(null);
+      if (!storedSummary?.cityCounts) storedSummary = summarizeState(null, scenarioId);
     } catch {
-      storedSummary = summarizeState(null);
+      storedSummary = summarizeState(null, scenarioId);
     }
 
     const seats = {} as Record<PlayableFactionId, RoomSeatInfo>;
@@ -223,6 +288,7 @@ export function createRoomsRouter(db: Database.Database): Router {
             ? 'AI Warlord'
             : s?.player_name || (userId ? 'Strategist' : ''),
         avatar: s?.avatar === 'female' ? 'female' : 'male',
+        loadoutTech: normalizeLoadoutTech(scenarioId, s?.loadout_tech),
         online:
           s?.seat_type === 'ai'
             ? true
@@ -235,10 +301,19 @@ export function createRoomsRouter(db: Database.Database): Router {
       name: row.name,
       hostUserId: row.host_user_id,
       status: row.status,
+      scenarioId,
+      mode: scenarioDef.mode,
+      turnTimerSeconds,
+      turnDeadlineAt,
       activeFaction: row.active_faction,
       stateVersion: row.state_version,
       year: storedSummary.year,
       season: storedSummary.season,
+      ...(typeof storedSummary.month === 'number' ? { month: storedSummary.month } : {}),
+      maxTurns:
+        storedSummary.maxTurns !== undefined
+          ? storedSummary.maxTurns
+          : scenarioDef.victory.maxTurns,
       turn: storedSummary.turn,
       winner: storedSummary.winner,
       cityCounts: storedSummary.cityCounts,
@@ -299,39 +374,53 @@ export function createRoomsRouter(db: Database.Database): Router {
     const user = req.authUser!;
     const body = (req.body || {}) as {
       name?: string;
+      scenarioId?: string;
+      turnTimerSeconds?: number | null;
+      loadoutTech?: TechId | null;
       hostFaction?: PlayableFactionId;
       seatConfig?: Partial<Record<PlayableFactionId, 'human' | 'ai'>>;
       playerName?: string;
       avatar?: TravelerAvatarId;
     };
 
-    const hostFaction: PlayableFactionId = PLAYABLE_FACTIONS.includes(
+    const scenarioDef = getScenarioDefinition(body.scenarioId);
+    const scenarioId = scenarioDef.id;
+    const turnTimerSeconds = normalizeTurnTimerSeconds(body.turnTimerSeconds);
+
+    const hostFaction: PlayableFactionId = scenarioDef.playableFactions.includes(
       body.hostFaction as PlayableFactionId
     )
       ? (body.hostFaction as PlayableFactionId)
-      : 'shu';
+      : scenarioDef.playableFactions[0] ?? 'shu';
 
     const roomId = crypto.randomUUID();
     const code = generateRoomCode(db);
     const nowIso = new Date().toISOString();
-    const roomName =
-      (body.name || '').trim().slice(0, 40) || `${user.displayName}'s Campaign`;
+    const defaultTitle =
+      scenarioDef.mode === 'theater_campaign'
+        ? `${user.displayName}'s ${scenarioDef.shortTitle.en}`
+        : `${user.displayName}'s Campaign`;
+    const roomName = (body.name || '').trim().slice(0, 40) || defaultTitle;
     const hostPlayerName =
       (body.playerName || '').trim().slice(0, 28) || user.displayName || 'Chrono-Strategist';
     const hostAvatar: TravelerAvatarId =
       body.avatar === 'female' ? 'female' : body.avatar === 'male' ? 'male' : user.avatar;
+    const hostLoadout = normalizeLoadoutTech(scenarioId, body.loadoutTech);
+    const defaultLoadout = normalizeLoadoutTech(scenarioId, null);
 
-    const initialSummary = summarizeState(null);
+    const initialSummary = summarizeState(null, scenarioId);
 
     const createTx = db.transaction(() => {
       db.prepare(
-        `INSERT INTO mp_rooms (id, code, name, host_user_id, status, active_faction, state_version, summary_json, state_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'lobby', ?, 0, ?, NULL, ?, ?)`
+        `INSERT INTO mp_rooms (id, code, name, host_user_id, status, scenario_id, turn_timer_seconds, turn_started_at, active_faction, state_version, summary_json, state_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'lobby', ?, ?, NULL, ?, 0, ?, NULL, ?, ?)`
       ).run(
         roomId,
         code,
         roomName,
         user.id,
+        scenarioId,
+        turnTimerSeconds,
         hostFaction,
         JSON.stringify(initialSummary),
         nowIso,
@@ -341,15 +430,15 @@ export function createRoomsRouter(db: Database.Database): Router {
       for (const fid of PLAYABLE_FACTIONS) {
         if (fid === hostFaction) {
           db.prepare(
-            `INSERT INTO mp_room_players (room_id, faction, seat_type, user_id, player_name, avatar, last_seen_at)
-             VALUES (?, ?, 'human', ?, ?, ?, ?)`
-          ).run(roomId, fid, user.id, hostPlayerName, hostAvatar, nowIso);
+            `INSERT INTO mp_room_players (room_id, faction, seat_type, user_id, player_name, avatar, loadout_tech, last_seen_at)
+             VALUES (?, ?, 'human', ?, ?, ?, ?, ?)`
+          ).run(roomId, fid, user.id, hostPlayerName, hostAvatar, hostLoadout, nowIso);
         } else {
           const st = body.seatConfig?.[fid] === 'ai' ? 'ai' : 'human';
           db.prepare(
-            `INSERT INTO mp_room_players (room_id, faction, seat_type, user_id, player_name, avatar, last_seen_at)
-             VALUES (?, ?, ?, NULL, ?, 'male', NULL)`
-          ).run(roomId, fid, st, st === 'ai' ? 'AI Warlord' : '');
+            `INSERT INTO mp_room_players (room_id, faction, seat_type, user_id, player_name, avatar, loadout_tech, last_seen_at)
+             VALUES (?, ?, ?, NULL, ?, 'male', ?, NULL)`
+          ).run(roomId, fid, st, st === 'ai' ? 'AI Warlord' : '', defaultLoadout);
         }
       }
     });
@@ -533,6 +622,102 @@ export function createRoomsRouter(db: Database.Database): Router {
     res.json({ room: buildRoomSummary(updated, user.id) });
   });
 
+  router.post('/:code/loadout', (req, res) => {
+    const user = req.authUser!;
+    const row = loadRoomByCode(req.params.code);
+    if (!row) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    if (row.status !== 'lobby') {
+      res.status(409).json({ error: 'Cannot change starting Chrono-Loadout after launch' });
+      return;
+    }
+    const scenarioDef = getScenarioDefinition(row.scenario_id);
+    if (scenarioDef.features.startingLoadoutPickCount <= 0) {
+      res.status(400).json({ error: 'This scenario does not use pre-game Chrono-Loadouts' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      faction?: PlayableFactionId;
+      loadoutTech?: TechId;
+    };
+    const seatRows = db
+      .prepare(`SELECT * FROM mp_room_players WHERE room_id = ?`)
+      .all(row.id) as SeatRow[];
+    const mySeat = seatRows.find((s) => s.user_id === user.id);
+    const targetFaction: PlayableFactionId | undefined =
+      body.faction && PLAYABLE_FACTIONS.includes(body.faction) ? body.faction : mySeat?.faction;
+
+    if (!targetFaction) {
+      res.status(400).json({ error: 'Select a kingdom seat first' });
+      return;
+    }
+    const targetSeat = seatRows.find((s) => s.faction === targetFaction);
+    const isHost = row.host_user_id === user.id;
+    const isOwnSeat = targetSeat?.user_id === user.id;
+    if (!isOwnSeat && !(isHost && targetSeat?.seat_type === 'ai')) {
+      res.status(403).json({ error: 'You may only configure your own Chrono-Loadout' });
+      return;
+    }
+    if (
+      !body.loadoutTech ||
+      !scenarioDef.features.startingLoadoutChoices.includes(body.loadoutTech)
+    ) {
+      res.status(400).json({ error: 'Invalid Chrono-Loadout for this scenario' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `UPDATE mp_room_players SET loadout_tech = ?, last_seen_at = CASE WHEN user_id = ? THEN ? ELSE last_seen_at END WHERE room_id = ? AND faction = ?`
+    ).run(body.loadoutTech, user.id, nowIso, row.id, targetFaction);
+    db.prepare(`UPDATE mp_rooms SET updated_at = ? WHERE id = ?`).run(nowIso, row.id);
+
+    const updated = loadRoomByCode(row.code)!;
+    hub.broadcast(row.code, 'room_update', {
+      code: row.code,
+      status: updated.status,
+      stateVersion: updated.state_version,
+      activeFaction: updated.active_faction,
+    });
+    res.json({ room: buildRoomSummary(updated, user.id) });
+  });
+
+  router.post('/:code/config', (req, res) => {
+    const user = req.authUser!;
+    const row = loadRoomByCode(req.params.code);
+    if (!row) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    if (row.host_user_id !== user.id) {
+      res.status(403).json({ error: 'Only the room host can change lobby settings' });
+      return;
+    }
+    if (row.status !== 'lobby') {
+      res.status(409).json({ error: 'Cannot change room timer after campaign starts' });
+      return;
+    }
+    const body = (req.body || {}) as { turnTimerSeconds?: number | null };
+    const nextTimer = normalizeTurnTimerSeconds(body.turnTimerSeconds);
+    const nowIso = new Date().toISOString();
+    db.prepare(`UPDATE mp_rooms SET turn_timer_seconds = ?, updated_at = ? WHERE id = ?`).run(
+      nextTimer,
+      nowIso,
+      row.id
+    );
+    const updated = loadRoomByCode(row.code)!;
+    hub.broadcast(row.code, 'room_update', {
+      code: row.code,
+      status: updated.status,
+      stateVersion: updated.state_version,
+      activeFaction: updated.active_faction,
+    });
+    res.json({ room: buildRoomSummary(updated, user.id) });
+  });
+
   router.post('/:code/leave', (req, res) => {
     const user = req.authUser!;
     const row = loadRoomByCode(req.params.code);
@@ -592,12 +777,18 @@ export function createRoomsRouter(db: Database.Database): Router {
       return;
     }
 
+    const scenarioId = getScenarioDefinition(row.scenario_id).id;
     const humanFactions: PlayableFactionId[] = [];
     const factionProfiles: Partial<Record<PlayableFactionId, PlayerProfile>> = {};
+    const startingTechs: Partial<Record<PlayableFactionId, TechId[]>> = {};
 
     const nowIso = new Date().toISOString();
     const startTx = db.transaction(() => {
       for (const s of seatRows) {
+        const pickedTech = normalizeLoadoutTech(scenarioId, s.loadout_tech);
+        if (pickedTech) {
+          startingTechs[s.faction] = [pickedTech];
+        }
         if (s.seat_type === 'human' && s.user_id) {
           humanFactions.push(s.faction);
           factionProfiles[s.faction] = createDefaultPlayerProfile(
@@ -619,14 +810,17 @@ export function createRoomsRouter(db: Database.Database): Router {
         roomName: row.name,
         humanFactions,
         factionProfiles,
+        scenarioId,
+        startingTechs,
       });
-      const summary = summarizeState(initialState);
+      const summary = summarizeState(initialState, scenarioId);
       const firstActive = initialState.multiplayer!.activeFaction;
 
       db.prepare(
         `UPDATE mp_rooms
          SET status = 'active',
              active_faction = ?,
+             turn_started_at = ?,
              state_version = 1,
              summary_json = ?,
              state_json = ?,
@@ -634,6 +828,7 @@ export function createRoomsRouter(db: Database.Database): Router {
          WHERE id = ?`
       ).run(
         firstActive,
+        nowIso,
         JSON.stringify(summary),
         JSON.stringify(initialState),
         nowIso,
@@ -652,6 +847,96 @@ export function createRoomsRouter(db: Database.Database): Router {
     });
     res.json({ room: buildRoomSummary(updated, user.id), state });
   });
+
+  async function advanceMultiplayerTurn(
+    initialState: GameState,
+    currentActive: PlayableFactionId,
+    opts: { aiConfig?: AIRequestConfig; language?: Language }
+  ): Promise<{
+    state: GameState;
+    nextActiveFaction: PlayableFactionId;
+    nextStatus: RoomRow['status'];
+  }> {
+    let working = initialState;
+    let nextActiveFaction: PlayableFactionId = currentActive;
+    let nextStatus: RoomRow['status'] = working.winner ? 'finished' : 'active';
+
+    if (working.winner || !working.multiplayer) {
+      return { state: working, nextActiveFaction, nextStatus };
+    }
+
+    const turnOrder = working.multiplayer.turnOrder;
+    const humanSet = new Set(working.multiplayer.humanFactions);
+    let idx = turnOrder.indexOf(currentActive);
+    if (idx < 0) idx = 0;
+
+    const safeAiConfig: AIRequestConfig = {
+      provider: opts.aiConfig?.provider ?? 'auto',
+      ...(opts.aiConfig?.model ? { model: opts.aiConfig.model } : {}),
+      ...(opts.aiConfig?.baseUrl ? { baseUrl: opts.aiConfig.baseUrl } : {}),
+    };
+    const lang: Language = opts.language === 'zh' ? 'zh' : 'en';
+
+    let crossedSeason = false;
+    for (let step = 0; step < 12; step++) {
+      idx = (idx + 1) % turnOrder.length;
+      if (idx === 0) {
+        working = advanceSeason(working);
+        crossedSeason = true;
+        if (working.winner) {
+          nextStatus = 'finished';
+          break;
+        }
+      }
+
+      const candidate = turnOrder[idx];
+      if (working.factions[candidate].isEliminated) {
+        continue;
+      }
+
+      if (humanSet.has(candidate)) {
+        working = activateMultiplayerSeat(working, candidate, crossedSeason);
+        nextActiveFaction = candidate;
+        break;
+      }
+
+      // AI Warlord Kingdom Seat: execute seasonal/monthly orders automatically!
+      const heldCount = getFactionCities(working, candidate).length;
+      const orderCount = rivalOrdersForRealmSize(heldCount);
+      for (let n = 0; n < orderCount; n++) {
+        if (working.winner || working.factions[candidate].isEliminated) break;
+        const byStaff = n > 0;
+        try {
+          const decision = await handleAITurnRequest({
+            gameState: working,
+            factionId: candidate,
+            language: lang,
+            aiConfig: byStaff ? { provider: 'heuristic' } : safeAiConfig,
+          });
+          if (decision.action.type === 'hold') break;
+          working = executeAITurnAction(
+            working,
+            candidate,
+            decision.action,
+            byStaff ? undefined : decision.proclamation
+          );
+          working = syncMultiplayerActiveFaction(checkVictoryState(working));
+        } catch {
+          break;
+        }
+      }
+      if (working.winner) {
+        nextStatus = 'finished';
+        break;
+      }
+    }
+
+    if (working.winner) {
+      nextStatus = 'finished';
+    }
+
+    return { state: working, nextActiveFaction, nextStatus };
+  }
 
   router.post('/:code/commit', async (req, res) => {
     const user = req.authUser!;
@@ -738,71 +1023,13 @@ export function createRoomsRouter(db: Database.Database): Router {
     let nextStatus: RoomRow['status'] = working.winner ? 'finished' : 'active';
 
     if (body.endTurn && !working.winner) {
-      const turnOrder = working.multiplayer!.turnOrder;
-      const humanSet = new Set(working.multiplayer!.humanFactions);
-      let idx = turnOrder.indexOf(row.active_faction);
-      if (idx < 0) idx = 0;
-
-      const safeAiConfig: AIRequestConfig = {
-        provider: body.aiConfig?.provider ?? 'auto',
-        ...(body.aiConfig?.model ? { model: body.aiConfig.model } : {}),
-        ...(body.aiConfig?.baseUrl ? { baseUrl: body.aiConfig.baseUrl } : {}),
-      };
-      const lang: Language = body.language === 'zh' ? 'zh' : 'en';
-
-      let crossedSeason = false;
-      for (let step = 0; step < 12; step++) {
-        idx = (idx + 1) % turnOrder.length;
-        if (idx === 0) {
-          working = advanceSeason(working);
-          crossedSeason = true;
-          if (working.winner) {
-            nextStatus = 'finished';
-            break;
-          }
-        }
-
-        const candidate = turnOrder[idx];
-        if (working.factions[candidate].isEliminated) {
-          continue;
-        }
-
-        if (humanSet.has(candidate)) {
-          working = activateMultiplayerSeat(working, candidate, crossedSeason);
-          nextActiveFaction = candidate;
-          break;
-        }
-
-        // AI Warlord Kingdom Seat: execute seasonal orders automatically!
-        const heldCount = getFactionCities(working, candidate).length;
-        const orderCount = rivalOrdersForRealmSize(heldCount);
-        for (let n = 0; n < orderCount; n++) {
-          if (working.winner || working.factions[candidate].isEliminated) break;
-          const byStaff = n > 0;
-          try {
-            const decision = await handleAITurnRequest({
-              gameState: working,
-              factionId: candidate,
-              language: lang,
-              aiConfig: byStaff ? { provider: 'heuristic' } : safeAiConfig,
-            });
-            if (decision.action.type === 'hold') break;
-            working = executeAITurnAction(
-              working,
-              candidate,
-              decision.action,
-              byStaff ? undefined : decision.proclamation
-            );
-            working = syncMultiplayerActiveFaction(checkVictoryState(working));
-          } catch {
-            break;
-          }
-        }
-        if (working.winner) {
-          nextStatus = 'finished';
-          break;
-        }
-      }
+      const advanced = await advanceMultiplayerTurn(working, row.active_faction, {
+        aiConfig: body.aiConfig,
+        language: body.language,
+      });
+      working = advanced.state;
+      nextActiveFaction = advanced.nextActiveFaction;
+      nextStatus = advanced.nextStatus;
     }
 
     if (working.winner) {
@@ -810,12 +1037,15 @@ export function createRoomsRouter(db: Database.Database): Router {
     }
 
     const nowIso = new Date().toISOString();
-    const summary = summarizeState(working);
+    const nextTurnStartedAt =
+      nextStatus === 'active' ? (body.endTurn ? nowIso : row.turn_started_at ?? nowIso) : null;
+    const summary = summarizeState(working, row.scenario_id ?? DEFAULT_SCENARIO_ID);
     const updateResult = db
       .prepare(
         `UPDATE mp_rooms
          SET status = ?,
              active_faction = ?,
+             turn_started_at = ?,
              state_version = state_version + 1,
              summary_json = ?,
              state_json = ?,
@@ -825,6 +1055,7 @@ export function createRoomsRouter(db: Database.Database): Router {
       .run(
         nextStatus,
         nextActiveFaction,
+        nextTurnStartedAt,
         JSON.stringify(summary),
         JSON.stringify(working),
         nowIso,
@@ -860,6 +1091,121 @@ export function createRoomsRouter(db: Database.Database): Router {
       activeFaction: updatedRow.active_faction,
       turnEnded: Boolean(body.endTurn),
       latestMarch,
+    });
+
+    res.json({ room: buildRoomSummary(updatedRow, user.id), state: working });
+  });
+
+  router.post('/:code/timeout', async (req, res) => {
+    const user = req.authUser!;
+    const row = loadRoomByCode(req.params.code);
+    if (!row || !row.state_json) {
+      res.status(404).json({ error: 'Active multiplayer room not found' });
+      return;
+    }
+    if (row.status !== 'active') {
+      res.status(409).json({ error: `Room is ${row.status}` });
+      return;
+    }
+
+    const seatRows = db
+      .prepare(`SELECT * FROM mp_room_players WHERE room_id = ?`)
+      .all(row.id) as SeatRow[];
+    const callerSeat = seatRows.find((s) => s.user_id === user.id);
+    if (!callerSeat) {
+      res.status(403).json({ error: 'Only seated players can advance an expired turn' });
+      return;
+    }
+
+    const deadlineIso = computeTurnDeadline(row);
+    if (!deadlineIso) {
+      res.status(400).json({ error: 'Turn timer is not enabled for this room' });
+      return;
+    }
+    const deadlineMs = Date.parse(deadlineIso);
+    if (Date.now() < deadlineMs - 1000) {
+      res.status(409).json({
+        error: 'Turn timer has not expired yet',
+        room: buildRoomSummary(row, user.id),
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      aiConfig?: AIRequestConfig;
+      language?: Language;
+    };
+
+    const prevState = validateAndHydrateGameState(JSON.parse(row.state_json));
+    const timedOutFaction = row.active_faction;
+    const facName = prevState.factions[timedOutFaction];
+    const withLog: GameState = {
+      ...prevState,
+      chronicle: [
+        {
+          id: `timeout-${Date.now()}`,
+          turn: prevState.turn,
+          year: prevState.year,
+          season: prevState.season,
+          category: 'system' as const,
+          faction: timedOutFaction,
+          text: {
+            en: `Turn timer expired — ${facName.name.en}'s turn passed automatically.`,
+            zh: `回合计时已到，${facName.name.zh}本回合自动结束并移交行动权。`,
+          },
+        },
+        ...prevState.chronicle,
+      ].slice(0, MAX_SAVED_CHRONICLE_ENTRIES),
+    };
+
+    const advanced = await advanceMultiplayerTurn(withLog, timedOutFaction, {
+      aiConfig: body.aiConfig,
+      language: body.language,
+    });
+    const working = advanced.state;
+    const nowIso = new Date().toISOString();
+    const nextTurnStartedAt = advanced.nextStatus === 'active' ? nowIso : null;
+    const summary = summarizeState(working, row.scenario_id ?? DEFAULT_SCENARIO_ID);
+
+    const updateResult = db
+      .prepare(
+        `UPDATE mp_rooms
+         SET status = ?,
+             active_faction = ?,
+             turn_started_at = ?,
+             state_version = state_version + 1,
+             summary_json = ?,
+             state_json = ?,
+             updated_at = ?
+         WHERE id = ? AND state_version = ?`
+      )
+      .run(
+        advanced.nextStatus,
+        advanced.nextActiveFaction,
+        nextTurnStartedAt,
+        JSON.stringify(summary),
+        JSON.stringify(working),
+        nowIso,
+        row.id,
+        row.state_version
+      );
+
+    if (updateResult.changes === 0) {
+      const freshRow = loadRoomByCode(row.code)!;
+      const freshState = validateAndHydrateGameState(JSON.parse(freshRow.state_json!));
+      res.json({ room: buildRoomSummary(freshRow, user.id), state: freshState });
+      return;
+    }
+
+    const updatedRow = loadRoomByCode(row.code)!;
+    hub.broadcast(row.code, 'room_update', {
+      code: row.code,
+      status: updatedRow.status,
+      stateVersion: updatedRow.state_version,
+      activeFaction: updatedRow.active_faction,
+      turnEnded: true,
+      timedOut: true,
+      latestMarch: null,
     });
 
     res.json({ room: buildRoomSummary(updatedRow, user.id), state: working });

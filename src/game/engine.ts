@@ -456,14 +456,18 @@ export function activateMultiplayerSeat(
       activeFaction: nextFaction,
     },
   });
+  const scenarioDef = getScenarioDefinition(switched.scenario?.scenarioId);
   const maxAP = getEffectiveMaxAP(switched);
   switched = {
     ...switched,
     actionPoints: maxAP,
     maxActionPoints: maxAP,
   };
-  if (rollStoryEvent && !switched.winner && !switched.isPlayerDefeated) {
-    const ev = pickSeasonalStoryEvent(switched);
+  const shouldCheckEvent = rollStoryEvent || scenarioDef.mode === 'theater_campaign';
+  if (shouldCheckEvent && !switched.winner && !switched.isPlayerDefeated) {
+    const ev = scenarioDef.pickStoryEvent
+      ? scenarioDef.pickStoryEvent(switched)
+      : pickSeasonalStoryEvent(switched);
     if (ev) switched = { ...switched, activeEvent: ev };
   }
   return syncMultiplayerActiveFaction(switched);
@@ -479,10 +483,11 @@ export function projectStateForViewer(
   const active = synced.multiplayer.activeFaction;
   if (viewerFaction === active) return synced;
 
+  const scenarioDef = getScenarioDefinition(synced.scenario?.scenarioId);
   const chrono = synced.multiplayer.factionChronos[viewerFaction] ?? synced.chrono;
   const profile = synced.multiplayer.factionProfiles[viewerFaction] ?? synced.playerProfile;
   const viewerCities = getFactionCities(synced, viewerFaction).length;
-  let viewerMaxAP = ordersForRealmSize(viewerCities);
+  let viewerMaxAP = scenarioDef.fixedActionPoints ?? ordersForRealmSize(viewerCities);
   if (chrono.trust >= 80) viewerMaxAP += 1;
   if (chrono.unlockedTechs.includes('balloon')) viewerMaxAP += 1;
 

@@ -126,6 +126,7 @@ import type {
 import { UI_TEXT, tLoc } from './i18n/translations.js';
 import { fetchProviders, requestAITurnDecision } from './services/aiClient.js';
 import {
+  claimMultiplayerTurnTimeout,
   commitMultiplayerState,
   deleteSoloSave,
   fetchMultiplayerRoom,
@@ -559,6 +560,8 @@ export default function App() {
   const [soloSaves, setSoloSaves] = useState<SaveSlotSummary[]>([]);
   const [mpRooms, setMpRooms] = useState<MultiplayerRoomSummary[]>([]);
   const [activeMpRoom, setActiveMpRoom] = useState<MultiplayerRoomSummary | null>(null);
+  const [mpTurnSecondsLeft, setMpTurnSecondsLeft] = useState<number | null>(null);
+  const mpTimeoutKeyRef = useRef<string | null>(null);
   const [saveIndicator, setSaveIndicator] = useState<'idle' | 'saving' | 'saved' | 'offline'>('idle');
   const [battleStateNonce, setBattleStateNonce] = useState(0);
 
@@ -1060,6 +1063,71 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeMpRoom, gameState, showRealm]);
+
+  const handleClaimTurnTimeout = useCallback(async () => {
+    if (!activeMpRoom || activeMpRoom.status !== 'active' || isEndingTurn) return;
+    setIsEndingTurn(true);
+    setPendingMilitary(null);
+    setPendingReinforce(null);
+    setCityViewId(null);
+    try {
+      await mpCommitChainRef.current;
+      const res = await claimMultiplayerTurnTimeout(activeMpRoom.code, {
+        aiConfig,
+        language: lang,
+      });
+      mpVersionRef.current = res.room.stateVersion;
+      setActiveMpRoom(res.room);
+      const viewerFac = res.room.myFaction ?? res.room.activeFaction;
+      setGameState(projectStateForViewer(res.state, viewerFac));
+    } catch {
+      // ignore if another player already advanced the turn
+    } finally {
+      setIsEndingTurn(false);
+    }
+  }, [activeMpRoom, aiConfig, isEndingTurn, lang]);
+
+  // Live per-turn countdown ticker & automatic turn-expiry handler for timed multiplayer rooms
+  useEffect(() => {
+    if (!activeMpRoom || activeMpRoom.status !== 'active' || !activeMpRoom.turnDeadlineAt) {
+      setMpTurnSecondsLeft(null);
+      mpTimeoutKeyRef.current = null;
+      return;
+    }
+    const deadlineMs = Date.parse(activeMpRoom.turnDeadlineAt);
+    if (!Number.isFinite(deadlineMs)) {
+      setMpTurnSecondsLeft(null);
+      return;
+    }
+    const turnKey = `${activeMpRoom.code}:${activeMpRoom.stateVersion}:${activeMpRoom.turnDeadlineAt}`;
+
+    const tick = () => {
+      const remainingMs = deadlineMs - Date.now();
+      const secs = Math.max(0, Math.ceil(remainingMs / 1000));
+      setMpTurnSecondsLeft(secs);
+      if (remainingMs <= 0 && mpTimeoutKeyRef.current !== turnKey) {
+        if (isMyTurnInMp && !isEndingTurn) {
+          mpTimeoutKeyRef.current = turnKey;
+          void handleClaimTurnTimeout();
+        } else if (!isMyTurnInMp && remainingMs <= -3000 && !isEndingTurn) {
+          // Give the active player a 3s grace window to flush their own end-turn commit before claiming timeout
+          mpTimeoutKeyRef.current = turnKey;
+          void handleClaimTurnTimeout();
+        }
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [
+    activeMpRoom?.code,
+    activeMpRoom?.status,
+    activeMpRoom?.stateVersion,
+    activeMpRoom?.turnDeadlineAt,
+    isMyTurnInMp,
+    isEndingTurn,
+    handleClaimTurnTimeout,
+  ]);
 
   // Live SSE synchronization when inside a Shared Multiplayer Room
   useEffect(() => {
@@ -2071,6 +2139,7 @@ export default function App() {
         saveIndicator={saveIndicator}
         activeMpRoom={activeMpRoom}
         isMyTurnInMp={isMyTurnInMp}
+        mpTurnSecondsLeft={mpTurnSecondsLeft}
         onOpenSaves={() => setShowSaves(true)}
         onOpenMultiplayer={() => setShowMultiplayer(true)}
         onOpenAuth={() => setShowAuth(true)}
@@ -2078,13 +2147,23 @@ export default function App() {
       />
 
       {activeMpRoom && !isMyTurnInMp && activeMpRoom.status === 'active' && (
-        <div className="shrink-0 z-20 bg-gradient-to-r from-[#1f1911] via-[#2b2114] to-[#1f1911] border-b border-amber-400/30 px-4 py-1.5 flex items-center justify-center gap-2 text-xs text-amber-100">
+        <div className="shrink-0 z-20 bg-gradient-to-r from-[#1f1911] via-[#2b2114] to-[#1f1911] border-b border-amber-400/30 px-4 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs text-amber-100">
           <Clock className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
           <span>
             {zh
               ? `联机模式 · 当前正由【${gameState.factions[activeMpRoom.activeFaction].name.zh}】（${activeMpRoom.seats[activeMpRoom.activeFaction].playerName}）下令行动，你可自由巡视地图与战报，轮到你时将自动同步提醒！`
               : `Multiplayer · ${gameState.factions[activeMpRoom.activeFaction].name.en} (${activeMpRoom.seats[activeMpRoom.activeFaction].playerName}) is issuing orders. Browse freely — the map updates live when your turn begins!`}
           </span>
+          {mpTurnSecondsLeft === 0 && (
+            <button
+              type="button"
+              disabled={isEndingTurn}
+              onClick={() => void handleClaimTurnTimeout()}
+              className="px-2.5 py-0.5 rounded-md bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/60 text-[11px] font-bold text-rose-100 cursor-pointer"
+            >
+              {zh ? '超时推进下一回合' : 'Pass Expired Turn'}
+            </button>
+          )}
         </div>
       )}
 

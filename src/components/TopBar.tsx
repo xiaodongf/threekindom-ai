@@ -60,6 +60,7 @@ interface TopBarProps {
   saveIndicator?: 'idle' | 'saving' | 'saved' | 'offline';
   activeMpRoom?: MultiplayerRoomSummary | null;
   isMyTurnInMp?: boolean;
+  mpTurnSecondsLeft?: number | null;
   onOpenSaves?: () => void;
   onOpenMultiplayer?: () => void;
   onOpenAuth?: () => void;
@@ -138,6 +139,7 @@ export function TopBar({
   saveIndicator = 'idle',
   activeMpRoom,
   isMyTurnInMp = true,
+  mpTurnSecondsLeft = null,
   onOpenSaves,
   onOpenMultiplayer,
   onOpenAuth,
@@ -594,40 +596,68 @@ export function TopBar({
           </button>
         )}
         {activeMpRoom && onOpenMultiplayer ? (
-          <button
-            type="button"
-            onClick={onOpenMultiplayer}
-            title={
-              lang === 'zh'
-                ? `联机房间 #${activeMpRoom.code} · 点击查看房间状态`
-                : `Multiplayer Room #${activeMpRoom.code} · Click for room seats`
-            }
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-semibold cursor-pointer ${
-              isMyTurnInMp
-                ? 'border-amber-400/50 bg-amber-400/10 text-amber-100'
-                : 'border-white/15 bg-white/5 text-slate-300'
-            }`}
-          >
-            <Globe className="w-3.5 h-3.5 text-amber-300" />
-            <span className="font-mono text-[11px] hidden sm:inline">#{activeMpRoom.code}</span>
-            <span className="flex items-center gap-0.5">
-              {(['wei', 'shu', 'wu'] as PlayableFactionId[]).map((f) => {
-                const s = activeMpRoom.seats[f];
-                return (
-                  <span
-                    key={f}
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      s.seatType === 'ai'
-                        ? 'bg-indigo-400'
-                        : s.online
-                          ? 'bg-emerald-400'
-                          : 'bg-slate-600'
-                    }`}
-                  />
-                );
-              })}
-            </span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            {activeMpRoom.status === 'active' && mpTurnSecondsLeft !== null && (
+              <span
+                title={
+                  lang === 'zh'
+                    ? isMyTurnInMp
+                      ? '本回合剩余时间（归零后自动移交行动权）'
+                      : '当前行动方剩余时间'
+                    : isMyTurnInMp
+                      ? 'Your remaining turn time (auto-passes at 00:00)'
+                      : 'Active player remaining turn time'
+                }
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border font-mono text-xs font-bold tabular-nums ${
+                  mpTurnSecondsLeft <= 15
+                    ? 'border-rose-400/70 bg-rose-950/60 text-rose-200 animate-pulse'
+                    : mpTurnSecondsLeft <= 30
+                      ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                      : 'border-white/15 bg-white/5 text-slate-200'
+                }`}
+              >
+                <Clock className="w-3 h-3" />
+                <span>
+                  {String(Math.floor(mpTurnSecondsLeft / 60)).padStart(2, '0')}:
+                  {String(mpTurnSecondsLeft % 60).padStart(2, '0')}
+                </span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onOpenMultiplayer}
+              title={
+                lang === 'zh'
+                  ? `联机房间 #${activeMpRoom.code} · 点击查看房间状态`
+                  : `Multiplayer Room #${activeMpRoom.code} · Click for room seats`
+              }
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-semibold cursor-pointer ${
+                isMyTurnInMp
+                  ? 'border-amber-400/50 bg-amber-400/10 text-amber-100'
+                  : 'border-white/15 bg-white/5 text-slate-300'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5 text-amber-300" />
+              <span className="font-mono text-[11px] hidden sm:inline">#{activeMpRoom.code}</span>
+              <span className="flex items-center gap-0.5">
+                {(['wei', 'shu', 'wu'] as PlayableFactionId[]).map((f) => {
+                  const s = activeMpRoom.seats[f];
+                  return (
+                    <span
+                      key={f}
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        s.seatType === 'ai'
+                          ? 'bg-indigo-400'
+                          : s.online
+                            ? 'bg-emerald-400'
+                            : 'bg-slate-600'
+                      }`}
+                    />
+                  );
+                })}
+              </span>
+            </button>
+          </div>
         ) : (
           onOpenSaves && (
             <button
