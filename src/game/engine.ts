@@ -8,9 +8,6 @@ import {
   YANGTZE_PORT_IDS,
   isWithinRiverStrike,
   ordersForRealmSize,
-  createInitialCities,
-  createInitialDiplomacy,
-  createInitialFactions,
   createInitialGenerals,
   getDiplomacyKey,
 } from './data.js';
@@ -103,6 +100,15 @@ import {
   resolveTacticalBattleByAI,
 } from './tacticalEngine.js';
 import type { TacticalBattleConfig, TacticalBattleOutcome, TacticalSide } from './tacticalTypes.js';
+import {
+  DEFAULT_SCENARIO_ID,
+  buildScenarioInitialWorld,
+  computeScenarioScoreboard,
+  createInitialScenarioRuntime,
+  getScenarioDefinition,
+  resolveScenarioStoryEvent,
+  seasonForMonth,
+} from './scenarios/registry.js';
 import { MODERN_TECHS } from './tech.js';
 import type {
   AITurnAction,
@@ -131,6 +137,8 @@ import type {
   OperationReport,
   PlayableFactionId,
   PlayerProfile,
+  ScenarioRuntimeState,
+  ScenarioVictoryReason,
   Season,
   SummonableOfficerCandidate,
   TacticId,
@@ -200,38 +208,76 @@ export function createDefaultChronoState(): ChronoState {
   };
 }
 
+export interface NewGameOptions {
+  scenarioId?: string;
+  startingTechs?: TechId[];
+}
+
+function resolveStartingLoadoutTechs(
+  choices: TechId[],
+  pickCount: number,
+  requested?: TechId[]
+): TechId[] {
+  if (pickCount <= 0 || choices.length === 0) return [];
+  const validRequested = (requested ?? []).filter((tid) => choices.includes(tid));
+  const picked = Array.from(new Set(validRequested)).slice(0, pickCount);
+  if (picked.length < pickCount) {
+    for (const fallback of choices) {
+      if (!picked.includes(fallback)) picked.push(fallback);
+      if (picked.length >= pickCount) break;
+    }
+  }
+  return picked;
+}
+
 export function createNewGame(
   playerFaction: PlayableFactionId,
-  playerProfile: PlayerProfile = createDefaultPlayerProfile()
+  playerProfile: PlayerProfile = createDefaultPlayerProfile(),
+  options?: NewGameOptions
 ): GameState {
-  const factions = createInitialFactions();
-  const cities = createInitialCities();
-  const generals = createInitialGenerals();
-  const diplomacy = createInitialDiplomacy();
+  const scenarioId = options?.scenarioId ?? DEFAULT_SCENARIO_ID;
+  const { scenario, factions, cities, generals, diplomacy } = buildScenarioInitialWorld(scenarioId);
   const player = factions[playerFaction];
+  const scenarioRuntime = createInitialScenarioRuntime(scenario);
+
+  const startingTechs = resolveStartingLoadoutTechs(
+    scenario.features.startingLoadoutChoices,
+    scenario.features.startingLoadoutPickCount,
+    options?.startingTechs
+  );
+  const chrono: ChronoState = {
+    ...createDefaultChronoState(),
+    unlockedTechs: startingTechs,
+  };
+  const chosenTechNames = startingTechs
+    .map((tid) => MODERN_TECHS[tid]?.name)
+    .filter((n): n is LocalizedText => Boolean(n));
 
   const introEntry: ChronicleEntry = {
     id: nextId('log'),
     turn: 1,
-    year: 214,
-    season: 'spring',
+    year: scenario.startYear,
+    season: scenario.startSeason,
     category: 'chrono',
     faction: playerFaction,
-    text: {
-      en: `214 AD — Your time machine lands in Late Han China! Pledging your future foresight and modern science to ${player.rulerName.en} of ${player.name.en}, you vow to reshape history and capture ${VICTORY_CITY_TARGET} commanderies. Beware the Butterfly Effect!`,
-      zh: `建安十九年（214年）春，时空穿梭机将你送至汉末乱世！你携二十一世纪现代科技与史书先知投效${player.name.zh}${player.rulerName.zh}，誓夺 ${VICTORY_CITY_TARGET} 座城池一统天下——切记：逆天改命必引蝴蝶效应与朝堂猜忌！`,
-    },
+    text: scenario.introChronicle
+      ? scenario.introChronicle(player, chosenTechNames)
+      : {
+          en: `214 AD — Your time machine lands in Late Han China! Pledging your future foresight and modern science to ${player.rulerName.en} of ${player.name.en}, you vow to reshape history and capture ${VICTORY_CITY_TARGET} commanderies. Beware the Butterfly Effect!`,
+          zh: `建安十九年（214年）春，时空穿梭机将你送至汉末乱世！你携二十一世纪现代科技与史书先知投效${player.name.zh}${player.rulerName.zh}，誓夺 ${VICTORY_CITY_TARGET} 座城池一统天下——切记：逆天改命必引蝴蝶效应与朝堂猜忌！`,
+        },
   };
 
-  const startingOrders = ordersForRealmSize(
-    Object.values(cities).filter((c) => c.owner === playerFaction).length
-  );
+  const startingOrders =
+    scenario.fixedActionPoints ??
+    ordersForRealmSize(Object.values(cities).filter((c) => c.owner === playerFaction).length);
 
   return {
     campaignId: introEntry.id,
+    scenario: scenarioRuntime,
     turn: 1,
-    year: 214,
-    season: 'spring',
+    year: scenario.startYear,
+    season: scenario.startSeason,
     playerFaction,
     playerProfile,
     actionPoints: startingOrders,
@@ -240,7 +286,7 @@ export function createNewGame(
     cities,
     generals,
     diplomacy,
-    chrono: createDefaultChronoState(),
+    chrono,
     activeEvent: null,
     chronicle: [introEntry],
     lastBattle: null,
@@ -256,10 +302,13 @@ export function createMultiplayerGame(opts: {
   roomName: string;
   humanFactions: PlayableFactionId[];
   factionProfiles: Partial<Record<PlayableFactionId, PlayerProfile>>;
+  scenarioId?: string;
+  startingTechs?: Partial<Record<PlayableFactionId, TechId[]>>;
 }): GameState {
-  const turnOrder: PlayableFactionId[] = ['wei', 'shu', 'wu'];
+  const scenario = getScenarioDefinition(opts.scenarioId);
+  const turnOrder: PlayableFactionId[] = [...scenario.playableFactions];
   const orderedHumans = turnOrder.filter((f) => opts.humanFactions.includes(f));
-  const firstActive: PlayableFactionId = orderedHumans[0] ?? 'shu';
+  const firstActive: PlayableFactionId = orderedHumans[0] ?? turnOrder[0] ?? 'shu';
 
   const fullProfiles: Record<PlayableFactionId, PlayerProfile> = {
     wei: opts.factionProfiles.wei ?? createDefaultPlayerProfile('male', 'Wei Strategist'),
@@ -267,26 +316,56 @@ export function createMultiplayerGame(opts: {
     wu: opts.factionProfiles.wu ?? createDefaultPlayerProfile('female', 'Wu Strategist'),
   };
   const factionChronos: Record<PlayableFactionId, ChronoState> = {
-    wei: createDefaultChronoState(),
-    shu: createDefaultChronoState(),
-    wu: createDefaultChronoState(),
+    wei: {
+      ...createDefaultChronoState(),
+      unlockedTechs: resolveStartingLoadoutTechs(
+        scenario.features.startingLoadoutChoices,
+        scenario.features.startingLoadoutPickCount,
+        opts.startingTechs?.wei
+      ),
+    },
+    shu: {
+      ...createDefaultChronoState(),
+      unlockedTechs: resolveStartingLoadoutTechs(
+        scenario.features.startingLoadoutChoices,
+        scenario.features.startingLoadoutPickCount,
+        opts.startingTechs?.shu
+      ),
+    },
+    wu: {
+      ...createDefaultChronoState(),
+      unlockedTechs: resolveStartingLoadoutTechs(
+        scenario.features.startingLoadoutChoices,
+        scenario.features.startingLoadoutPickCount,
+        opts.startingTechs?.wu
+      ),
+    },
   };
 
-  const base = createNewGame(firstActive, fullProfiles[firstActive]);
+  const base = createNewGame(firstActive, fullProfiles[firstActive], {
+    scenarioId: scenario.id,
+    startingTechs: factionChronos[firstActive].unlockedTechs,
+  });
   const humanNamesEn = orderedHumans.map((f) => `${base.factions[f].shortName.en} (${fullProfiles[f].name || 'Strategist'})`).join(', ');
   const humanNamesZh = orderedHumans.map((f) => `${base.factions[f].shortName.zh}（${fullProfiles[f].name || '奇士'}）`).join('、');
 
   const mpIntro: ChronicleEntry = {
     id: nextId('log'),
     turn: 1,
-    year: 214,
-    season: 'spring',
+    year: scenario.startYear,
+    season: scenario.startSeason,
     category: 'chrono',
     faction: firstActive,
-    text: {
-      en: `214 AD — Shared Timeline Rift! Multiple Time-Travelers descend upon China [${humanNamesEn}]. Capture ${VICTORY_CITY_TARGET} cities to claim the Mandate of Heaven!`,
-      zh: `建安十九年（214年）春，群雄联机裂缝开启！多位天命奇士降临乱世【${humanNamesZh}】，夺取 ${VICTORY_CITY_TARGET} 座城池者一统天下！`,
-    },
+    text:
+      scenario.mode === 'theater_campaign'
+        ? {
+            en: `${scenario.title.en} — Shared Timeline Rift! Commanders [${humanNamesEn}] enter the theater. ${scenario.victory.summary.en}`,
+            zh: `【${scenario.title.zh}】联机战局开启！群雄奇士【${humanNamesZh}】入局。${scenario.victory.summary.zh}`,
+          }
+        : {
+            en: `214 AD — Shared Timeline Rift! Multiple Time-Travelers descend upon China [${humanNamesEn}]. Capture ${VICTORY_CITY_TARGET} cities to claim the Mandate of Heaven!`,
+            zh: `建安十九年（214年）春，群雄联机裂缝开启！多位天命奇士降临乱世【${humanNamesZh}】，夺取 ${VICTORY_CITY_TARGET} 座城池者一统天下！`,
+          },
   };
 
   const mpMeta: MultiplayerWorldMeta = {
@@ -462,11 +541,14 @@ export function formatScoutedTroops(troops: number, lang: Language): string {
   return lang === 'zh' ? `约 ${rounded.toLocaleString()}` : `~${rounded.toLocaleString()}`;
 }
 
-/** Orders the player may give in a season: realm size, the lord's trust and signal balloons. */
+/** Orders the player may give in a turn: realm size (or fixed scenario AP), lord's trust and balloons. */
 export function getEffectiveMaxAP(state: GameState): number {
-  let ap = ordersForRealmSize(
-    Object.values(state.cities).filter((c) => c.owner === state.playerFaction).length
-  );
+  const def = getScenarioDefinition(state.scenario?.scenarioId);
+  let ap =
+    def.fixedActionPoints ??
+    ordersForRealmSize(
+      Object.values(state.cities).filter((c) => c.owner === state.playerFaction).length
+    );
   if (state.chrono.trust >= 80) ap += 1;
   if (state.chrono.unlockedTechs.includes('balloon')) ap += 1;
   return ap;
@@ -644,6 +726,7 @@ export function checkVictoryState(state: GameState): GameState {
     }
   }
 
+  const def = getScenarioDefinition(state.scenario?.scenarioId);
   const nextFactions = { ...state.factions };
   const activePlayables: PlayableFactionId[] = [];
   for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
@@ -653,14 +736,49 @@ export function checkVictoryState(state: GameState): GameState {
   }
 
   let winner: PlayableFactionId | null = state.winner;
-  for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
-    if (counts[fid] >= VICTORY_CITY_TARGET) {
-      winner = fid;
-      break;
+  let victoryReason: ScenarioVictoryReason | undefined = state.scenario?.victoryReason;
+
+  // 1. City count target (e.g., 22 of 32 in Grand Campaign)
+  if (!winner && def.victory.cityCountTarget !== null) {
+    for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+      if (counts[fid] >= def.victory.cityCountTarget) {
+        winner = fid;
+        victoryReason = 'city_target';
+        break;
+      }
     }
   }
+
+  // 2. Objective Sweep (holding all objective strongholds simultaneously)
+  const objectiveIds = def.victory.objectiveCityIds;
+  if (!winner && def.victory.sweepAllObjectivesToWin && objectiveIds.length > 0) {
+    for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+      if (objectiveIds.every((cid) => state.cities[cid]?.owner === fid)) {
+        winner = fid;
+        victoryReason = 'objective_sweep';
+        break;
+      }
+    }
+  }
+
+  // 3. Consecutive Objective Hold Streak
+  if (!winner && def.victory.holdObjectivesToWin && objectiveIds.length > 0) {
+    const { requiredCount, consecutiveTurns } = def.victory.holdObjectivesToWin;
+    const streaks = state.scenario?.objectiveHoldStreak;
+    for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+      const held = objectiveIds.filter((cid) => state.cities[cid]?.owner === fid).length;
+      if (held >= requiredCount && (streaks?.[fid] ?? 0) >= consecutiveTurns) {
+        winner = fid;
+        victoryReason = 'objective_hold';
+        break;
+      }
+    }
+  }
+
+  // 4. Last faction standing
   if (!winner && activePlayables.length === 1) {
     winner = activePlayables[0];
+    victoryReason = 'elimination';
   }
   if (
     !winner &&
@@ -670,13 +788,28 @@ export function checkVictoryState(state: GameState): GameState {
     activePlayables.length > 0
   ) {
     winner = [...activePlayables].sort((a, b) => counts[b] - counts[a])[0];
+    victoryReason = 'elimination';
+  }
+
+  // 5. Defensive turn-limit VP resolution if state.turn exceeded maxTurns
+  const maxTurns = state.scenario?.maxTurns ?? def.victory.maxTurns;
+  if (!winner && maxTurns !== null && state.turn > maxTurns) {
+    const board = computeScenarioScoreboard({ ...state, factions: nextFactions });
+    winner = board.leader;
+    victoryReason = 'turn_limit_vp';
   }
 
   const isPlayerDefeated = counts[state.playerFaction] === 0;
+  const nextScenario: ScenarioRuntimeState | undefined = state.scenario
+    ? victoryReason
+      ? { ...state.scenario, victoryReason }
+      : state.scenario
+    : undefined;
 
   return {
     ...state,
     factions: nextFactions,
+    ...(nextScenario ? { scenario: nextScenario } : {}),
     winner,
     isPlayerDefeated,
   };
@@ -1085,6 +1218,9 @@ export function performCharterSpecialty(
   specialty: CitySpecialtyId,
   consumeAP = true
 ): GameState {
+  if (!getScenarioDefinition(state.scenario?.scenarioId).features.enableCitySpecialties) {
+    return state;
+  }
   const city = state.cities[cityId];
   const faction = state.factions[factionId];
   if (!city || city.owner !== factionId) return state;
@@ -1603,6 +1739,9 @@ export function performResearchTech(
   techId: TechId,
   researcherHeroId?: string
 ): GameState {
+  if (!getScenarioDefinition(state.scenario?.scenarioId).features.enableTechResearch) {
+    return state;
+  }
   const tech = MODERN_TECHS[techId];
   const player = state.playerFaction;
   const faction = state.factions[player];
@@ -2587,8 +2726,26 @@ export function applyTacticalBattleOutcome(
     });
   }
 
+  const battleWinner: PlayableFactionId | null = captured
+    ? attackerFaction
+    : defenderFaction !== 'neutral'
+      ? defenderFaction
+      : null;
+  const nextScenario: ScenarioRuntimeState | undefined = state.scenario
+    ? {
+        ...state.scenario,
+        battlesWon: battleWinner
+          ? {
+              ...state.scenario.battlesWon,
+              [battleWinner]: (state.scenario.battlesWon[battleWinner] ?? 0) + 1,
+            }
+          : state.scenario.battlesWon,
+      }
+    : undefined;
+
   const nextState: GameState = {
     ...state,
+    ...(nextScenario ? { scenario: nextScenario } : {}),
     actionPoints: config.consumeAP ? Math.max(0, state.actionPoints - 1) : state.actionPoints,
     factions: updatedFactions,
     cities: updatedCities,
@@ -3086,6 +3243,19 @@ export function resolveStoryEventChoice(state: GameState, choiceId: string): Gam
   const ev = state.activeEvent;
   if (!ev) return state;
 
+  const scenarioResolution = resolveScenarioStoryEvent(state, choiceId);
+  if (scenarioResolution) {
+    return checkVictoryState({
+      ...scenarioResolution.state,
+      chronicle: appendChronicle(
+        scenarioResolution.state,
+        'chrono',
+        scenarioResolution.logText,
+        state.playerFaction
+      ),
+    });
+  }
+
   const player = state.playerFaction;
   const faction = state.factions[player];
   const updatedFactions = { ...state.factions };
@@ -3382,10 +3552,28 @@ export function executeAITurnAction(
  * repeatable.
  */
 export function advanceSeason(state: GameState, rng: () => number = Math.random): GameState {
-  const nextTurn = state.turn + 1;
-  const seasonIdx = (SEASONS.indexOf(state.season) + 1) % SEASONS.length;
-  const nextSeason = SEASONS[seasonIdx];
-  const nextYear = seasonIdx === 0 ? state.year + 1 : state.year;
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  const maxTurns = state.scenario?.maxTurns ?? scenarioDef.victory.maxTurns;
+  const rawNextTurn = state.turn + 1;
+  const reachedTurnLimit = maxTurns !== null && rawNextTurn > maxTurns;
+  const nextTurn = reachedTurnLimit ? maxTurns : rawNextTurn;
+
+  let nextMonth = state.scenario?.month;
+  let nextSeason: Season;
+  let nextYear: number;
+  if (reachedTurnLimit) {
+    nextSeason = state.season;
+    nextYear = state.year;
+  } else if (state.scenario?.turnUnit === 'month') {
+    const curMonth = state.scenario.month ?? scenarioDef.startMonth ?? 1;
+    nextMonth = (curMonth % 12) + 1;
+    nextYear = nextMonth === 1 ? state.year + 1 : state.year;
+    nextSeason = seasonForMonth(nextMonth);
+  } else {
+    const seasonIdx = (SEASONS.indexOf(state.season) + 1) % SEASONS.length;
+    nextSeason = SEASONS[seasonIdx];
+    nextYear = seasonIdx === 0 ? state.year + 1 : state.year;
+  }
 
   let nextChronicle = [...state.chronicle];
   const pushLog = (category: ChronicleEntry['category'], text: LocalizedText, faction?: FactionId) => {
@@ -3513,6 +3701,7 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
   );
 
   if (
+    scenarioDef.features.enableGrandCoalition &&
     !coalitionActive &&
     rivals.length === 2 &&
     (state.chrono.divergence >= 60 ||
@@ -3713,8 +3902,99 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
     };
   }
 
+  // 8. Scenario Objective Hold Streaks & Scheduled Reinforcement Waves
+  let nextScenario: ScenarioRuntimeState | undefined = state.scenario
+    ? {
+        ...state.scenario,
+        ...(nextMonth !== undefined ? { month: nextMonth } : {}),
+        objectiveHoldStreak: { ...state.scenario.objectiveHoldStreak },
+        triggeredWaveIds: [...state.scenario.triggeredWaveIds],
+      }
+    : undefined;
+
+  if (nextScenario) {
+    if (scenarioDef.victory.holdObjectivesToWin && scenarioDef.victory.objectiveCityIds.length > 0) {
+      const { requiredCount } = scenarioDef.victory.holdObjectivesToWin;
+      for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+        const held = scenarioDef.victory.objectiveCityIds.filter(
+          (cid) => nextCities[cid]?.owner === fid
+        ).length;
+        nextScenario.objectiveHoldStreak[fid] =
+          held >= requiredCount ? (nextScenario.objectiveHoldStreak[fid] ?? 0) + 1 : 0;
+      }
+    }
+
+    if (!reachedTurnLimit && scenarioDef.reinforcementWaves.length > 0) {
+      let heroCatalog: Record<string, General> | null = null;
+      for (const wave of scenarioDef.reinforcementWaves) {
+        if (wave.triggerTurn !== nextTurn) continue;
+        if (nextScenario.triggeredWaveIds.includes(wave.id)) continue;
+        if (nextFactions[wave.faction].isEliminated) continue;
+
+        const candidates = [wave.cityId, ...(wave.fallbackCityIds ?? [])];
+        const spawnId =
+          candidates.find((cid) => nextCities[cid]?.owner === wave.faction) ??
+          Object.values(nextCities).find((c) => c.owner === wave.faction)?.id;
+        if (!spawnId) continue;
+
+        nextCities[spawnId] = {
+          ...nextCities[spawnId],
+          troops: nextCities[spawnId].troops + wave.troops,
+        };
+        if (wave.goldBonus || wave.foodBonus) {
+          nextFactions[wave.faction] = {
+            ...nextFactions[wave.faction],
+            gold: nextFactions[wave.faction].gold + (wave.goldBonus ?? 0),
+            food: nextFactions[wave.faction].food + (wave.foodBonus ?? 0),
+          };
+        }
+        if (wave.heroIds && wave.heroIds.length > 0) {
+          if (!heroCatalog) heroCatalog = createInitialGenerals();
+          for (const hid of wave.heroIds) {
+            const existing = nextGenerals[hid];
+            if (existing) {
+              if (existing.status !== 'executed') {
+                nextGenerals[hid] = {
+                  ...existing,
+                  faction: wave.faction,
+                  cityId: spawnId,
+                  status: 'active',
+                  woundedTurns: 0,
+                  capturedBy: undefined,
+                };
+              }
+            } else if (heroCatalog[hid]) {
+              const base = heroCatalog[hid];
+              nextGenerals[hid] = {
+                ...base,
+                faction: wave.faction,
+                originalFaction: wave.faction,
+                cityId: spawnId,
+                status: 'active',
+                woundedTurns: 0,
+                skillCooldown: 0,
+                loyalty: Math.max(85, base.loyalty),
+                vendettaAgainst: [],
+              };
+            }
+          }
+        }
+        nextScenario.triggeredWaveIds.push(wave.id);
+        pushLog(
+          'hero',
+          {
+            en: `REINFORCEMENTS — ${wave.headline.en} ${wave.description.en}`,
+            zh: `【援军抵达】${wave.headline.zh} ${wave.description.zh}`,
+          },
+          wave.faction
+        );
+      }
+    }
+  }
+
   let nextState: GameState = checkVictoryState({
     ...state,
+    ...(nextScenario ? { scenario: nextScenario } : {}),
     turn: nextTurn,
     year: nextYear,
     season: nextSeason,
@@ -3727,6 +4007,35 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
     ...(nextMultiplayer ? { multiplayer: nextMultiplayer } : {}),
   });
 
+  if (reachedTurnLimit && !nextState.winner) {
+    const board = computeScenarioScoreboard(nextState);
+    const champ = nextState.factions[board.leader];
+    const topEntry = board.entries[0];
+    const finalScenario: ScenarioRuntimeState | undefined = nextState.scenario
+      ? { ...nextState.scenario, victoryReason: 'turn_limit_vp' }
+      : undefined;
+    nextState = {
+      ...nextState,
+      ...(finalScenario ? { scenario: finalScenario } : {}),
+      winner: board.leader,
+      chronicle: [
+        {
+          id: nextId('log'),
+          turn: nextTurn,
+          year: nextYear,
+          season: nextSeason,
+          category: 'chrono' as const,
+          faction: board.leader,
+          text: {
+            en: `CAMPAIGN CONCLUDED (Month ${maxTurns}/${maxTurns}) — ${champ.name.en} wins by Strategic Score (${topEntry.vp} VP, ${topEntry.objectivesHeld} strongholds)!`,
+            zh: `【战役终局 · 第 ${maxTurns}/${maxTurns} 月】${champ.name.zh}以 ${topEntry.vp} 战略积分（据有 ${topEntry.objectivesHeld} 座要塞）夺得此役胜利！`,
+          },
+        },
+        ...nextState.chronicle,
+      ].slice(0, 80),
+    };
+  }
+
   const maxAP = getEffectiveMaxAP(nextState);
   nextState = {
     ...nextState,
@@ -3735,7 +4044,9 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
   };
 
   if (!nextState.winner && !nextState.isPlayerDefeated) {
-    const storyEvent = pickSeasonalStoryEvent(nextState);
+    const storyEvent = scenarioDef.pickStoryEvent
+      ? scenarioDef.pickStoryEvent(nextState)
+      : pickSeasonalStoryEvent(nextState);
     if (storyEvent) {
       nextState = { ...nextState, activeEvent: storyEvent };
     }

@@ -12,6 +12,7 @@ import {
   getFactionGenerals,
   getTechEffectiveGoldCost,
 } from '../game/engine.js';
+import { getScenarioDefinition } from '../game/scenarios/registry.js';
 import { MODERN_TECHS, TECH_ORDER } from '../game/tech.js';
 import type { GameState, Language, PlayableFactionId, TechId } from '../game/types.js';
 import { tLoc } from '../i18n/translations.js';
@@ -48,6 +49,7 @@ const TECH_SHORT: Record<TechId, { en: string; zh: string }> = {
 };
 
 export function TechLabPanel({ state, lang, onResearchTech }: TechLabPanelProps) {
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
   const player = state.playerFaction;
   const faction = state.factions[player];
   const myActiveHeroes = getFactionGenerals(state, player)
@@ -64,6 +66,69 @@ export function TechLabPanel({ state, lang, onResearchTech }: TechLabPanelProps)
   const copiedByRivals = rivals.flatMap((fid) =>
     (state.chrono.rivalTechs[fid] || []).map((tid) => ({ fid, tid }))
   );
+
+  // In short Turning Point theater scenarios, players deploy a pre-chosen Chrono-Loadout rather than multi-year research
+  if (!scenarioDef.features.enableTechResearch) {
+    const deployed = state.chrono.unlockedTechs
+      .map((tid) => MODERN_TECHS[tid])
+      .filter(Boolean);
+    return (
+      <div className="p-3.5 space-y-3 overflow-y-auto h-full">
+        <div className="rounded-xl bg-slate-950/80 border border-chrono-500/35 p-3.5 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-chrono-200">
+            <FlaskConical className="w-4 h-4 text-chrono-400" />
+            <span>
+              {lang === 'zh' ? '已部署的穿越奇器（战区剧本）' : 'Deployed Chrono-Loadout'}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            {lang === 'zh'
+              ? `【${scenarioDef.shortTitle.zh}】为紧凑的短期决战，开局携行奇器即刻生效；完整的三阶格物科技树仅在「天下大势」长局中开放研发。`
+              : `${scenarioDef.shortTitle.en} is a fast-paced Turning Point campaign: your chosen Chrono-Loadout is active immediately from Turn 1. Full 3-tier workshop research is available in the Grand Campaign.`}
+          </p>
+        </div>
+
+        {deployed.length === 0 ? (
+          <div className="rounded-xl border border-slate-700/60 bg-slate-950/50 p-4 text-xs text-slate-400 text-center">
+            {lang === 'zh' ? '本局未携带额外现代奇器。' : 'No modern Chrono-Loadout deployed in this scenario.'}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {deployed.map((tech) => (
+              <div
+                key={tech.id}
+                className="rounded-xl border border-emerald-500/40 bg-slate-950/80 overflow-hidden"
+              >
+                <div className="relative h-28 overflow-hidden">
+                  <Art
+                    src={TECH_ART[tech.id]}
+                    alt={tLoc(tech.name, lang)}
+                    className="w-full h-full object-cover opacity-80"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
+                  <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between gap-2">
+                    <span className="font-display text-base font-bold text-slate-50">
+                      {tLoc(tech.name, lang)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-[10px] font-bold text-emerald-200">
+                      <CheckCircle2 className="w-3 h-3" />
+                      {lang === 'zh' ? '已生效' : 'Active'}
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3 space-y-1.5 text-xs">
+                  <p className="text-slate-100 leading-relaxed">{tLoc(tech.desc, lang)}</p>
+                  <p className="text-[11px] text-slate-400 italic leading-relaxed">
+                    {tLoc(tech.historicalNote, lang)}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="p-3.5 space-y-3 overflow-y-auto h-full">

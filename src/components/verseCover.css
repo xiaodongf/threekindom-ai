@@ -224,12 +224,22 @@
   opacity: 1;
 }
 
+.verse-scenario-band {
+  position: relative;
+  z-index: 2;
+  margin-top: clamp(-36px, -3.5vh, -12px);
+  padding-bottom: 14px;
+}
+
 /* ---- The three lords ---- */
 .verse-lords {
   position: relative;
   z-index: 1;
   margin-top: clamp(-54px, -5vh, -20px);
   padding: 0 var(--gutter);
+}
+.verse-scenario-band + .verse-lords {
+  margin-top: 8px;
 }
 .verse-lords-heading {
   display: flex;

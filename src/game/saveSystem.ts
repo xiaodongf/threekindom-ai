@@ -1,13 +1,15 @@
 import { ASPECT_MAX_LEVEL, DRILL_START, SUPPORT_START } from './cityAspects.js';
 import { CITY_EVENT_KINDS } from './cityEvents.js';
-import {
-  createInitialCities,
-  createInitialDiplomacy,
-  createInitialFactions,
-  createInitialGenerals,
-} from './data.js';
+import { createInitialGenerals } from './data.js';
 import { createDefaultChronoState, createDefaultPlayerProfile } from './engine.js';
 import { GOVERNOR_FOCI, WORKS_PER_LEVEL } from './governors.js';
+import {
+  DEFAULT_SCENARIO_ID,
+  buildScenarioInitialWorld,
+  createInitialScenarioRuntime,
+  getScenarioAllowedHeroIds,
+  getScenarioDefinition,
+} from './scenarios/registry.js';
 import type { TacticalBattleConfig, TacticalBattleState } from './tacticalTypes.js';
 import type {
   AIProviderId,
@@ -16,6 +18,7 @@ import type {
   City,
   CityEventKind,
   FactionState,
+  GameModeId,
   GameState,
   General,
   GovernorFocus,
@@ -23,6 +26,8 @@ import type {
   LocalizedText,
   OperationReport,
   PlayableFactionId,
+  ScenarioRuntimeState,
+  ScenarioVictoryReason,
   Season,
   TravelerAvatarId,
 } from './types.js';
@@ -101,6 +106,10 @@ export interface SaveSlotSummary {
   kind: 'autosave' | 'manual';
   label: string;
   savedAt: string;
+  scenarioId?: string;
+  mode?: GameModeId;
+  month?: number;
+  maxTurns?: number | null;
   playerFaction: PlayableFactionId;
   playerName: string;
   playerAvatar: TravelerAvatarId;
@@ -187,7 +196,15 @@ export function computeSaveSummary(
   const battleCityId = activeTac?.config.toCityId ?? incomingDef?.toCityId;
   const activeBattleCityName = battleCityId ? state.cities[battleCityId]?.name : undefined;
 
-  const defaultLabel = `${factionState.shortName.en} · ${state.year} AD · T${state.turn}`;
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  const isTheater = scenarioDef.mode === 'theater_campaign';
+  const turnTag =
+    state.scenario?.turnUnit === 'month' && state.scenario.maxTurns
+      ? `M${state.turn}/${state.scenario.maxTurns}`
+      : `T${state.turn}`;
+  const defaultLabel = isTheater
+    ? `${scenarioDef.shortTitle.en} · ${factionState.shortName.en} · ${turnTag}`
+    : `${factionState.shortName.en} · ${state.year} AD · T${state.turn}`;
   const label = opts?.label?.trim() || defaultLabel;
 
   return {
@@ -195,6 +212,10 @@ export function computeSaveSummary(
     kind: slotId === 'autosave' ? 'autosave' : 'manual',
     label,
     savedAt,
+    scenarioId: scenarioDef.id,
+    mode: scenarioDef.mode,
+    ...(typeof state.scenario?.month === 'number' ? { month: state.scenario.month } : {}),
+    ...(state.scenario?.maxTurns !== undefined ? { maxTurns: state.scenario.maxTurns } : {}),
     playerFaction: state.playerFaction,
     playerName: state.playerProfile?.name || '',
     playerAvatar: state.playerProfile?.avatar === 'female' ? 'female' : 'male',
@@ -339,8 +360,17 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
     throw new Error('Invalid GameState: missing cities, factions, or generals');
   }
 
-  // Merge over fresh initial catalogs so newly introduced properties/cities/heroes always exist
-  const baseFactions = createInitialFactions();
+  // Hydrate over the active scenario's catalog so theater scenarios stay cropped to their active cities/heroes
+  // while grand campaign saves stay forward-compatible with catalog additions.
+  const rawScenario = isObject(raw.scenario) ? raw.scenario : null;
+  const scenarioId =
+    rawScenario && typeof rawScenario.scenarioId === 'string' && rawScenario.scenarioId
+      ? rawScenario.scenarioId
+      : DEFAULT_SCENARIO_ID;
+  const scenarioWorld = buildScenarioInitialWorld(scenarioId);
+  const scenarioDef = scenarioWorld.scenario;
+
+  const baseFactions = scenarioWorld.factions;
   const hydratedFactions: Record<PlayableFactionId, FactionState> = { ...baseFactions };
   for (const fid of VALID_FACTIONS) {
     const savedF = raw.factions[fid];
@@ -353,18 +383,28 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
     }
   }
 
-  const baseCities = createInitialCities();
+  const baseCities = scenarioWorld.cities;
+  const activeCityIdSet = new Set(Object.keys(baseCities));
   const hydratedCities: Record<string, City> = {};
   for (const [cid, baseCity] of Object.entries(baseCities)) {
     const savedC = raw.cities[cid];
-    hydratedCities[cid] = isObject(savedC) ? hydrateCity(cid, baseCity, savedC) : baseCity;
+    if (isObject(savedC)) {
+      const hydrated = hydrateCity(cid, baseCity, savedC);
+      hydratedCities[cid] = {
+        ...hydrated,
+        neighbors: hydrated.neighbors.filter((nid) => activeCityIdSet.has(nid)),
+      };
+    } else {
+      hydratedCities[cid] = baseCity;
+    }
   }
 
-  const baseGenerals = createInitialGenerals();
+  const baseGenerals = scenarioWorld.generals;
+  const fullGeneralCatalog = scenarioDef.heroPlacements === null ? null : createInitialGenerals();
+  const allowedHeroIds = getScenarioAllowedHeroIds(scenarioDef.id);
   const hydratedGenerals: Record<string, General> = {};
-  for (const [gid, baseGen] of Object.entries(baseGenerals)) {
-    const savedG = raw.generals[gid];
-    hydratedGenerals[gid] = isObject(savedG)
+  const hydrateGeneral = (gid: string, baseGen: General, savedG: unknown): General =>
+    isObject(savedG)
       ? {
           ...baseGen,
           ...(savedG as Partial<General>),
@@ -374,9 +414,20 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
             : baseGen.vendettaAgainst,
         }
       : baseGen;
+
+  for (const [gid, baseGen] of Object.entries(baseGenerals)) {
+    hydratedGenerals[gid] = hydrateGeneral(gid, baseGen, raw.generals[gid]);
+  }
+  // Also preserve reinforcement-wave heroes that already arrived in a theater scenario save
+  if (fullGeneralCatalog && allowedHeroIds) {
+    for (const gid of Object.keys(raw.generals)) {
+      if (hydratedGenerals[gid]) continue;
+      if (!allowedHeroIds.has(gid) || !fullGeneralCatalog[gid]) continue;
+      hydratedGenerals[gid] = hydrateGeneral(gid, fullGeneralCatalog[gid], raw.generals[gid]);
+    }
   }
 
-  const baseDiplomacy = createInitialDiplomacy();
+  const baseDiplomacy = scenarioWorld.diplomacy;
   const hydratedDiplomacy = { ...baseDiplomacy };
   if (isObject(raw.diplomacy)) {
     for (const [k, baseRel] of Object.entries(baseDiplomacy)) {
@@ -388,6 +439,62 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
       }
     }
   }
+
+  const baseScenarioRuntime = createInitialScenarioRuntime(scenarioDef);
+  const readFactionCounter = (
+    obj: unknown,
+    fallback: Record<PlayableFactionId, number>
+  ): Record<PlayableFactionId, number> => {
+    const out: Record<PlayableFactionId, number> = { ...fallback };
+    if (isObject(obj)) {
+      for (const fid of VALID_FACTIONS) {
+        const v = obj[fid];
+        if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          out[fid] = Math.floor(v);
+        }
+      }
+    }
+    return out;
+  };
+  const validVictoryReasons: ScenarioVictoryReason[] = [
+    'city_target',
+    'objective_hold',
+    'objective_sweep',
+    'faction_objective',
+    'elimination',
+    'turn_limit_vp',
+  ];
+  const hydratedScenario: ScenarioRuntimeState = {
+    ...baseScenarioRuntime,
+    ...(rawScenario &&
+    scenarioDef.turnUnit === 'month' &&
+    typeof rawScenario.month === 'number' &&
+    Number.isFinite(rawScenario.month)
+      ? { month: Math.max(1, Math.min(12, Math.floor(rawScenario.month))) }
+      : {}),
+    objectiveHoldStreak: readFactionCounter(
+      rawScenario?.objectiveHoldStreak,
+      baseScenarioRuntime.objectiveHoldStreak
+    ),
+    battlesWon: readFactionCounter(rawScenario?.battlesWon, baseScenarioRuntime.battlesWon),
+    triggeredWaveIds: Array.isArray(rawScenario?.triggeredWaveIds)
+      ? rawScenario.triggeredWaveIds.filter((id): id is string => typeof id === 'string')
+      : [],
+    ...(rawScenario && isObject(rawScenario.flags)
+      ? {
+          flags: Object.fromEntries(
+            Object.entries(rawScenario.flags).filter(([, v]) => typeof v === 'boolean')
+          ) as Record<string, boolean>,
+        }
+      : baseScenarioRuntime.flags
+        ? { flags: { ...baseScenarioRuntime.flags } }
+        : {}),
+    ...(rawScenario &&
+    typeof rawScenario.victoryReason === 'string' &&
+    validVictoryReasons.includes(rawScenario.victoryReason as ScenarioVictoryReason)
+      ? { victoryReason: rawScenario.victoryReason as ScenarioVictoryReason }
+      : {}),
+  };
 
   const baseChrono = createDefaultChronoState();
   const rawChrono = isObject(raw.chrono) ? raw.chrono : {};
@@ -442,6 +549,7 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
 
   return {
     campaignId,
+    scenario: hydratedScenario,
     turn,
     year,
     season,

@@ -398,6 +398,36 @@ export interface PlayerProfile {
   portrait: string;
 }
 
+export type GameModeId = 'grand_campaign' | 'theater_campaign';
+export type TurnUnit = 'season' | 'month';
+export type ScenarioVictoryReason =
+  | 'city_target'
+  | 'objective_hold'
+  | 'objective_sweep'
+  | 'faction_objective'
+  | 'elimination'
+  | 'turn_limit_vp';
+
+export interface ScenarioRuntimeState {
+  scenarioId: string;
+  mode: GameModeId;
+  turnUnit: TurnUnit;
+  /** 1..12 calendar month when `turnUnit === 'month'`. */
+  month?: number;
+  /** Hard turn cap (`null` for unlimited grand campaigns). */
+  maxTurns: number | null;
+  /** Consecutive turns each faction has held the required number of objective strongholds. */
+  objectiveHoldStreak: Record<PlayableFactionId, number>;
+  /** Battles won per faction (counts toward VP tiebreakers and post-game summary). */
+  battlesWon: Record<PlayableFactionId, number>;
+  /** Scheduled reinforcement waves already triggered. */
+  triggeredWaveIds: string[];
+  /** Scenario-specific narrative state flags (e.g., Red Cliffs fleet unchained). */
+  flags?: Record<string, boolean>;
+  /** How the campaign ended once `winner` is set. */
+  victoryReason?: ScenarioVictoryReason;
+}
+
 export interface MultiplayerWorldMeta {
   roomCode: string;
   roomName: string;
@@ -411,6 +441,8 @@ export interface MultiplayerWorldMeta {
 export interface GameState {
   /** Stable across save slots and seasons, including after the chronicle rolls over. */
   campaignId?: string;
+  /** Active scenario configuration and runtime tracking; absent in legacy saves (= grand_214). */
+  scenario?: ScenarioRuntimeState;
   turn: number;
   year: number;
   season: Season;

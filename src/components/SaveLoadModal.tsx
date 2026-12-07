@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { createInitialFactions } from '../game/data.js';
+import { formatMonthName, getScenarioDefinition } from '../game/scenarios/registry.js';
 import {
   MANUAL_SAVE_SLOT_IDS,
   parseImportedSaveJson,
@@ -219,6 +220,11 @@ export function SaveLoadModal({
                 <span className="text-xs font-bold uppercase tracking-wider text-amber-300/90">
                   {tLoc(title, lang)}
                 </span>
+                {summary?.mode === 'theater_campaign' && summary.scenarioId && (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                    {tLoc(getScenarioDefinition(summary.scenarioId).shortTitle, lang)}
+                  </span>
+                )}
                 {summary && (
                   <span className="text-[11px] text-slate-400">
                     · {formatRelativeTime(summary.savedAt, zh)}
@@ -241,9 +247,13 @@ export function SaveLoadModal({
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300">
                     <span className="text-amber-200/95 font-medium">
-                      {zh
-                        ? `${summary.year}年${SEASONS_TEXT[summary.season].zh} · 第 ${summary.turn} 季`
-                        : `${summary.year} AD ${SEASONS_TEXT[summary.season].en} · Turn ${summary.turn}`}
+                      {summary.mode === 'theater_campaign' && typeof summary.month === 'number'
+                        ? zh
+                          ? `${summary.year}年${formatMonthName(summary.month, 'zh')} · 第 ${summary.turn}/${summary.maxTurns ?? '?'} 月`
+                          : `${formatMonthName(summary.month, 'en')} ${summary.year} AD · M${summary.turn}/${summary.maxTurns ?? '?'}`
+                        : zh
+                          ? `${summary.year}年${SEASONS_TEXT[summary.season].zh} · 第 ${summary.turn} 季`
+                          : `${summary.year} AD ${SEASONS_TEXT[summary.season].en} · Turn ${summary.turn}`}
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <Castle className="w-3 h-3 text-amber-300" />

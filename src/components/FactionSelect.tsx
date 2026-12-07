@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   Archive,
   Castle,
@@ -11,21 +11,27 @@ import {
   Swords,
   UserCheck,
 } from 'lucide-react';
-import { createInitialCities, createInitialFactions } from '../game/data.js';
-import { createDefaultPlayerProfile } from '../game/engine.js';
-import { createInitialHeroes } from '../game/heroes.js';
+import { createDefaultPlayerProfile, type NewGameOptions } from '../game/engine.js';
+import {
+  DEFAULT_SCENARIO_ID,
+  buildScenarioInitialWorld,
+  formatMonthName,
+  getScenarioDefinition,
+} from '../game/scenarios/registry.js';
 import type { SaveSlotSummary } from '../game/saveSystem.js';
 import type {
   AIProviderStatus,
   Language,
   PlayableFactionId,
   PlayerProfile,
+  TechId,
   TravelerAvatarId,
 } from '../game/types.js';
 import { SEASONS_TEXT, UI_TEXT, tLoc } from '../i18n/translations.js';
 import type { ClientUser, MultiplayerRoomSummary } from '../services/persistenceClient.js';
 import { parallaxProps } from '../utils/parallax.js';
 import { HeroAvatar } from './HeroAvatar.js';
+import { ScenarioPicker } from './ScenarioPicker.js';
 import { Seal } from './ui/Seal.js';
 import { Art } from './ui/Art.js';
 import { VisualThemeSwitch } from './ui/VisualThemeSwitch.js';
@@ -36,7 +42,11 @@ import { useVisualTheme } from '../utils/artLook.js';
 interface FactionSelectProps {
   lang: Language;
   onToggleLang: () => void;
-  onSelectFaction: (faction: PlayableFactionId, profile: PlayerProfile) => void;
+  onSelectFaction: (
+    faction: PlayableFactionId,
+    profile: PlayerProfile,
+    options?: NewGameOptions
+  ) => void;
   onOpenSettings: () => void;
   providers: AIProviderStatus[];
   selectedProviderMode: string;
@@ -86,6 +96,16 @@ export function FactionSelect({
   const [playerName, setPlayerName] = useState(() =>
     user && !user.isGuest ? user.displayName : ''
   );
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('scenario');
+      if (param) return getScenarioDefinition(param).id;
+    } catch {
+      // ignore
+    }
+    return DEFAULT_SCENARIO_ID;
+  });
+  const [selectedLoadoutTech, setSelectedLoadoutTech] = useState<TechId | null>(null);
   const zh = lang === 'zh';
   const theme = useVisualTheme();
 
@@ -98,15 +118,43 @@ export function FactionSelect({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, user?.isGuest]);
 
-  const factions = createInitialFactions();
-  const cities = Object.values(createInitialCities());
-  const heroes = Object.values(createInitialHeroes());
+  const previewWorld = useMemo(
+    () => buildScenarioInitialWorld(selectedScenarioId),
+    [selectedScenarioId]
+  );
+  const activeScenario = previewWorld.scenario;
+  const factions = previewWorld.factions;
+  const cities = useMemo(() => Object.values(previewWorld.cities), [previewWorld.cities]);
+  const heroes = useMemo(() => Object.values(previewWorld.generals), [previewWorld.generals]);
+  const rulerIds: Record<PlayableFactionId, string> = {
+    wei: activeScenario.coverRulerIds?.wei ?? RULER_ID.wei,
+    shu: activeScenario.coverRulerIds?.shu ?? RULER_ID.shu,
+    wu: activeScenario.coverRulerIds?.wu ?? RULER_ID.wu,
+  };
+
+  const loadoutChoices = activeScenario.features.startingLoadoutChoices;
+  const effectiveLoadoutTech =
+    selectedLoadoutTech && loadoutChoices.includes(selectedLoadoutTech)
+      ? selectedLoadoutTech
+      : loadoutChoices[0] ?? null;
+
+  const handlePledge = (fid: PlayableFactionId) => {
+    onSelectFaction(fid, currentProfile, {
+      scenarioId: activeScenario.id,
+      ...(effectiveLoadoutTech ? { startingTechs: [effectiveLoadoutTech] } : {}),
+    });
+  };
 
   const configuredCount = providers.filter((p) => p.id !== 'heuristic' && p.configured).length;
   const totalHeroes = heroes.length;
   const wanderingCount = heroes.filter((h) => h.status === 'wandering').length;
 
   const currentProfile = createDefaultPlayerProfile(avatar, playerName);
+
+  const resumeScenarioDef = resumeSoloSummary?.scenarioId
+    ? getScenarioDefinition(resumeSoloSummary.scenarioId)
+    : null;
+  const resumeIsTheater = resumeScenarioDef?.mode === 'theater_campaign';
 
   const resumeBar = (resumeSoloSummary || resumeMpRoom) && (
       <div className="relative z-10 shrink-0 px-5 sm:px-8 pb-1 flex flex-wrap gap-2.5">
@@ -121,6 +169,11 @@ export function FactionSelect({
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-amber-300">
                   <span>{tLoc(UI_TEXT.continueChronicle, lang)}</span>
+                  {resumeIsTheater && resumeScenarioDef && (
+                    <span className="px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-200 border border-rose-400/40 text-[10px]">
+                      {tLoc(resumeScenarioDef.shortTitle, lang)}
+                    </span>
+                  )}
                   {resumeSoloSummary.hasActiveBattle && (
                     <span className="px-1.5 py-0.2 rounded bg-rose-500/25 text-rose-200 border border-rose-400/40 text-[10px]">
                       {zh ? '⚔️ 8×8 沙盘激战中' : '⚔️ Mid-8×8 Battle'}
@@ -132,9 +185,13 @@ export function FactionSelect({
                     {tLoc(factions[resumeSoloSummary.playerFaction].name, lang)}
                   </span>{' '}
                   ·{' '}
-                  {zh
-                    ? `${resumeSoloSummary.year}年${SEASONS_TEXT[resumeSoloSummary.season].zh}（第 ${resumeSoloSummary.turn} 季）· ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} 城`
-                    : `${resumeSoloSummary.year} AD ${SEASONS_TEXT[resumeSoloSummary.season].en} (T${resumeSoloSummary.turn}) · ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} Cities`}
+                  {resumeIsTheater && typeof resumeSoloSummary.month === 'number'
+                    ? zh
+                      ? `${resumeSoloSummary.year}年${formatMonthName(resumeSoloSummary.month, 'zh')}（第 ${resumeSoloSummary.turn}/${resumeSoloSummary.maxTurns ?? '?'} 月）· ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} 城`
+                      : `${formatMonthName(resumeSoloSummary.month, 'en')} ${resumeSoloSummary.year} AD (M${resumeSoloSummary.turn}/${resumeSoloSummary.maxTurns ?? '?'}) · ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} Cities`
+                    : zh
+                      ? `${resumeSoloSummary.year}年${SEASONS_TEXT[resumeSoloSummary.season].zh}（第 ${resumeSoloSummary.turn} 季）· ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} 城`
+                      : `${resumeSoloSummary.year} AD ${SEASONS_TEXT[resumeSoloSummary.season].en} (T${resumeSoloSummary.turn}) · ${resumeSoloSummary.citiesOwned}/${resumeSoloSummary.totalCities} Cities`}
                 </div>
               </div>
             </div>
@@ -301,20 +358,39 @@ export function FactionSelect({
     </>
   );
 
+  const scenarioSlot = (
+    <ScenarioPicker
+      lang={lang}
+      selectedScenarioId={activeScenario.id}
+      onSelectScenario={(sid) => {
+        setSelectedScenarioId(sid);
+        setSelectedLoadoutTech(null);
+      }}
+      selectedLoadoutTech={effectiveLoadoutTech}
+      onSelectLoadoutTech={setSelectedLoadoutTech}
+      variant={theme === 'river-ink' ? 'river' : 'classic'}
+    />
+  );
+
   if (theme === 'river-ink') {
     return <RiverCover lang={lang} onToggleLang={onToggleLang} onSettings={onOpenSettings}
       onArchives={onOpenSaves} onMultiplayer={onOpenMultiplayer}
       onAccount={user ? onOpenAuth : undefined} accountName={user?.isGuest ? undefined : user?.displayName}
+      eraLabel={tLoc(activeScenario.eraLabel, lang)} scenarioSlot={scenarioSlot}
       playerName={playerName} setPlayerName={setPlayerName} avatar={avatar} setAvatar={setAvatar}
-      resume={resumeBar} pledge={(fid) => onSelectFaction(fid, currentProfile)} />;
+      resume={resumeBar} pledge={handlePledge} />;
   }
 
   // Classic opens on the poem; the earlier three-scroll page below stays reachable by address
   if (!wantsScrollsCover()) {
     return (
-      <VerseCover lang={lang} factions={factions} cities={cities} heroes={heroes} rulerIds={RULER_ID}
-        totalHeroes={totalHeroes} wanderingCount={wanderingCount} nav={navButtons} resume={resumeBar}
-        traveller={travellerControls} pledge={(fid) => onSelectFaction(fid, currentProfile)} />
+      <VerseCover lang={lang} factions={factions} cities={cities} heroes={heroes} rulerIds={rulerIds}
+        totalHeroes={totalHeroes} wanderingCount={wanderingCount}
+        eraLabel={tLoc(activeScenario.eraLabel, lang)}
+        introText={activeScenario.mode === 'theater_campaign' ? tLoc(activeScenario.briefing, lang) : undefined}
+        scenarioSlot={scenarioSlot}
+        nav={navButtons} resume={resumeBar}
+        traveller={travellerControls} pledge={handlePledge} />
     );
   }
 
@@ -350,6 +426,7 @@ export function FactionSelect({
       </header>
 
       {resumeBar}
+      {scenarioSlot}
 
       {/* Three hanging scrolls: one lord each, painted large */}
       <main className="relative z-10 flex-1 min-h-0 px-5 sm:px-8 py-3 grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -358,14 +435,14 @@ export function FactionSelect({
           const ownedCities = cities.filter((c) => c.owner === fid);
           const totalTroops = ownedCities.reduce((sum, c) => sum + c.troops, 0);
           const factionHeroes = heroes.filter((h) => h.faction === fid);
-          const ruler = factionHeroes.find((h) => h.id === RULER_ID[fid]) ?? factionHeroes[0];
+          const ruler = factionHeroes.find((h) => h.id === rulerIds[fid]) ?? factionHeroes[0];
           const featured = factionHeroes.filter((h) => h.id !== ruler?.id).slice(0, 4);
 
           return (
             <button
               key={fid}
               type="button"
-              onClick={() => onSelectFaction(fid, currentProfile)}
+              onClick={() => handlePledge(fid)}
               {...parallaxProps}
               style={{ animationDelay: `${idx * 90}ms` }}
               className="anim-rise group scroll-mount relative min-h-[540px] md:min-h-0 overflow-hidden text-left cursor-pointer hover:-translate-y-1 hover:border-amber-300/80 focus-visible:-translate-y-1"

@@ -52,6 +52,7 @@ import {
   buildAssaultConfig,
   createDefaultPlayerProfile,
   createNewGame,
+  type NewGameOptions,
   executeAITurnAction,
   factionHasTech,
   getCityGenerals,
@@ -80,6 +81,11 @@ import {
   resolveStoryEventChoice,
   syncMultiplayerActiveFaction,
 } from './game/engine.js';
+import {
+  computeScenarioScoreboard,
+  formatScenarioDateLabel,
+  getScenarioDefinition,
+} from './game/scenarios/registry.js';
 import {
   buildSaveEnvelope,
   type SaveEnvelopeV1,
@@ -375,17 +381,32 @@ export default function App() {
     return cached.lang === 'zh' ? 'zh' : 'en';
   });
   const [gameState, setGameState] = useState<GameState | null>(() => {
-    const f = new URLSearchParams(window.location.search).get('faction');
+    const params = new URLSearchParams(window.location.search);
+    const f = params.get('faction');
     if (f === 'wei' || f === 'shu' || f === 'wu') {
-      return createNewGame(f);
+      const scenarioParam = params.get('scenario');
+      const loadoutParam = params.get('loadout');
+      return createNewGame(f, undefined, {
+        ...(scenarioParam ? { scenarioId: scenarioParam } : {}),
+        ...(loadoutParam ? { startingTechs: [loadoutParam as TechId] } : {}),
+      });
     }
     return null;
   });
   const [selectedCityId, setSelectedCityId] = useState<string | null>(() => {
-    const f = new URLSearchParams(window.location.search).get('faction');
-    if (f === 'wei') return 'luoyang';
-    if (f === 'shu') return 'chengdu';
-    if (f === 'wu') return 'jianye';
+    const params = new URLSearchParams(window.location.search);
+    const f = params.get('faction');
+    if (f === 'wei' || f === 'shu' || f === 'wu') {
+      const sc = getScenarioDefinition(params.get('scenario'));
+      if (sc.mode === 'theater_campaign') {
+        const preview = createNewGame(f, undefined, { scenarioId: sc.id });
+        const owned = Object.values(preview.cities).filter((c) => c.owner === f);
+        return (owned.find((c) => c.isCapital) ?? owned[0])?.id ?? null;
+      }
+      if (f === 'wei') return 'luoyang';
+      if (f === 'shu') return 'chengdu';
+      if (f === 'wu') return 'jianye';
+    }
     return null;
   });
   const [activeTab, setActiveTab] = useState<RightTab>(() => {
@@ -1237,7 +1258,11 @@ export default function App() {
     if (currentUser) void refreshPersistenceLists(currentUser.id);
   }
 
-  function startCampaign(faction: PlayableFactionId, profile?: PlayerProfile) {
+  function startCampaign(
+    faction: PlayableFactionId,
+    profile?: PlayerProfile,
+    options?: NewGameOptions
+  ) {
     setActiveMpRoom(null);
     mpVersionRef.current = 0;
     liveTacticalBattleRef.current = undefined;
@@ -1247,10 +1272,9 @@ export default function App() {
         currentUser?.avatar ?? 'male',
         currentUser && !currentUser.isGuest ? currentUser.displayName : ''
       );
-    const fresh = createNewGame(faction, resolvedProfile);
-    const capital = Object.values(fresh.cities).find(
-      (c) => c.owner === faction && c.isCapital
-    );
+    const fresh = createNewGame(faction, resolvedProfile, options);
+    const owned = Object.values(fresh.cities).filter((c) => c.owner === faction);
+    const capital = owned.find((c) => c.isCapital) ?? owned[0];
     setGameState(fresh);
     setSelectedCityId(capital?.id || null);
     openTab('heroes');
@@ -2068,6 +2092,8 @@ export default function App() {
         turn={gameState.turn}
         year={gameState.year}
         season={gameState.season}
+        month={gameState.scenario?.month}
+        maxTurns={gameState.scenario?.maxTurns}
         lang={lang}
       />
 
@@ -2145,7 +2171,12 @@ export default function App() {
                 onSummonOfficer={summonOfficer}
                 onMendBreach={mendBreach}
                 onResolveCrisis={resolveCrisis}
-                onCharterSpecialty={charterSpecialty}
+                onCharterSpecialty={
+                  getScenarioDefinition(gameState.scenario?.scenarioId).features
+                    .enableCitySpecialties
+                    ? charterSpecialty
+                    : undefined
+                }
               />
             </Suspense>
           )}
@@ -2229,7 +2260,12 @@ export default function App() {
                 onSummonOfficer={summonOfficer}
                 onMendBreach={mendBreach}
                 onResolveCrisis={resolveCrisis}
-                onCharterSpecialty={charterSpecialty}
+                onCharterSpecialty={
+                  getScenarioDefinition(gameState.scenario?.scenarioId).features
+                    .enableCitySpecialties
+                    ? charterSpecialty
+                    : undefined
+                }
               />
             )}
 
@@ -2551,35 +2587,134 @@ export default function App() {
       {sharedPersistenceModals}
 
       {/* Victory / Defeat Overlay */}
-      {isBattleIdle && (gameState.winner || gameState.isPlayerDefeated) && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="ink-panel gold-border-glow rounded-2xl max-w-md w-full p-8 text-center space-y-5">
-            {gameState.winner === gameState.playerFaction ? (
-              <Crown className="w-14 h-14 text-[#d4a853] mx-auto" />
-            ) : (
-              <Skull className="w-14 h-14 text-rose-500 mx-auto" />
-            )}
-            <h2 className="font-display text-3xl font-extrabold text-[#f7efe0]">
-              {gameState.winner === gameState.playerFaction
-                ? tLoc(UI_TEXT.victoryBanner, lang)
-                : tLoc(UI_TEXT.defeatBanner, lang)}
-            </h2>
-            <p className="text-sm text-[#cfc7b4]">
-              {gameState.winner
-                ? lang === 'zh'
-                  ? `${gameState.factions[gameState.winner].name.zh}（${gameState.factions[gameState.winner].rulerName.zh}）于公元 ${gameState.year} 年改写历史、一统华夏！（最终历史偏移度：${gameState.chrono.divergence}%）`
-                  : `${gameState.factions[gameState.winner].name.en} under ${gameState.factions[gameState.winner].rulerName.en} rewrote history and unified China in ${gameState.year} AD! (Timeline Divergence: ${gameState.chrono.divergence}%)`
-                : ''}
-            </p>
-            <button
-              onClick={() => void handleReturnToTitle()}
-              className="w-full py-3 rounded-xl bg-[#d4a853] hover:bg-[#e1b866] text-[#14110d] font-bold text-sm transition cursor-pointer"
-            >
-              {tLoc(UI_TEXT.playAgain, lang)}
-            </button>
+      {isBattleIdle && (gameState.winner || gameState.isPlayerDefeated) && (() => {
+        const scDef = getScenarioDefinition(gameState.scenario?.scenarioId);
+        const isTheater = scDef.mode === 'theater_campaign';
+        const board = isTheater ? computeScenarioScoreboard(gameState) : null;
+        const playerWon = gameState.winner === gameState.playerFaction;
+        const reasonLabel = (() => {
+          const r = gameState.scenario?.victoryReason;
+          if (r === 'objective_sweep') {
+            return lang === 'zh' ? '尽据全部战略要塞' : 'All Objective Strongholds Captured';
+          }
+          if (r === 'objective_hold') {
+            return lang === 'zh' ? '连据要塞满三回合' : '3-Turn Stronghold Control Victory';
+          }
+          if (r === 'turn_limit_vp') {
+            return lang === 'zh' ? '终局战略积分决胜' : 'Turn-Limit Strategic Score Victory';
+          }
+          if (r === 'elimination') {
+            return lang === 'zh' ? '全歼敌对势力' : 'Rival Realms Eliminated';
+          }
+          return null;
+        })();
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="ink-panel gold-border-glow rounded-2xl max-w-lg w-full p-7 text-center space-y-4">
+              {playerWon ? (
+                <Crown className="w-14 h-14 text-[#d4a853] mx-auto" />
+              ) : (
+                <Skull className="w-14 h-14 text-rose-500 mx-auto" />
+              )}
+              <div className="space-y-1">
+                {isTheater && (
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    {tLoc(scDef.title, lang)} · {formatScenarioDateLabel(gameState, lang)}
+                  </div>
+                )}
+                <h2 className="font-display text-3xl font-extrabold text-[#f7efe0]">
+                  {playerWon ? tLoc(UI_TEXT.victoryBanner, lang) : tLoc(UI_TEXT.defeatBanner, lang)}
+                </h2>
+                {isTheater && reasonLabel && (
+                  <div className="inline-block px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-[11px] font-semibold text-amber-200">
+                    {reasonLabel}
+                  </div>
+                )}
+              </div>
+
+              <p className="text-sm text-[#cfc7b4]">
+                {gameState.winner
+                  ? isTheater
+                    ? lang === 'zh'
+                      ? `${gameState.factions[gameState.winner].name.zh}（${gameState.factions[gameState.winner].rulerName.zh}）在「${scDef.shortTitle.zh}」中力克群雄，改写历史走势！（最终历史偏移度：${gameState.chrono.divergence}%）`
+                      : `${gameState.factions[gameState.winner].name.en} under ${gameState.factions[gameState.winner].rulerName.en} won ${scDef.shortTitle.en} and bent the course of history! (Timeline Divergence: ${gameState.chrono.divergence}%)`
+                    : lang === 'zh'
+                      ? `${gameState.factions[gameState.winner].name.zh}（${gameState.factions[gameState.winner].rulerName.zh}）于公元 ${gameState.year} 年改写历史、一统华夏！（最终历史偏移度：${gameState.chrono.divergence}%）`
+                      : `${gameState.factions[gameState.winner].name.en} under ${gameState.factions[gameState.winner].rulerName.en} rewrote history and unified China in ${gameState.year} AD! (Timeline Divergence: ${gameState.chrono.divergence}%)`
+                  : ''}
+              </p>
+
+              {isTheater && board && (
+                <div className="rounded-xl bg-slate-950/60 border border-amber-400/25 p-3 text-left space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    {lang === 'zh' ? '战区最终积分榜' : 'Final Theater Standings'}
+                  </div>
+                  <div className="space-y-1 text-xs">
+                    {board.entries.map((entry, idx) => {
+                      const f = gameState.factions[entry.faction];
+                      const isWinner = entry.faction === gameState.winner;
+                      return (
+                        <div
+                          key={entry.faction}
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg ${
+                            isWinner
+                              ? 'bg-amber-400/15 border border-amber-400/40 text-amber-100 font-bold'
+                              : 'bg-white/5 text-slate-300'
+                          }`}
+                        >
+                          <span>
+                            #{idx + 1} {tLoc(f.name, lang)}
+                          </span>
+                          <span className="tabular-nums">
+                            ★{entry.objectivesHeld}/{scDef.victory.objectiveCityIds.length} ·{' '}
+                            {entry.citiesOwned}
+                            {lang === 'zh' ? '城' : 'c'} · {entry.battlesWon}
+                            {lang === 'zh' ? '胜' : 'W'} ·{' '}
+                            <strong className="text-amber-300">{entry.vp} VP</strong>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed pt-1 border-t border-white/10">
+                    <span className="font-semibold text-chrono-200">
+                      {lang === 'zh' ? '史书对照：' : 'Original History: '}
+                    </span>
+                    {tLoc(scDef.historicalOutcome, lang)}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                {isTheater && (
+                  <button
+                    onClick={() =>
+                      startCampaign(gameState.playerFaction, gameState.playerProfile, {
+                        scenarioId: scDef.id,
+                        startingTechs: gameState.chrono.unlockedTechs,
+                      })
+                    }
+                    className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-amber-300/35 text-[#f7efe0] font-bold text-sm transition cursor-pointer"
+                  >
+                    {lang === 'zh' ? '重战此役' : 'Replay Scenario'}
+                  </button>
+                )}
+                <button
+                  onClick={() => void handleReturnToTitle()}
+                  className="flex-1 py-2.5 rounded-xl bg-[#d4a853] hover:bg-[#e1b866] text-[#14110d] font-bold text-sm transition cursor-pointer"
+                >
+                  {isTheater
+                    ? lang === 'zh'
+                      ? '返回择局'
+                      : 'Choose Another Scenario'
+                    : tLoc(UI_TEXT.playAgain, lang)}
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

@@ -32,6 +32,9 @@ interface VerseCoverProps {
   rulerIds: Record<PlayableFactionId, string>;
   totalHeroes: number;
   wanderingCount: number;
+  eraLabel?: string;
+  introText?: string;
+  scenarioSlot?: ReactNode;
   /** The Classic front page's own option buttons. */
   nav: ReactNode;
   resume: ReactNode;
@@ -58,6 +61,9 @@ export function VerseCover({
   rulerIds,
   totalHeroes,
   wanderingCount,
+  eraLabel,
+  introText,
+  scenarioSlot,
   nav,
   resume,
   traveller,
@@ -86,7 +92,7 @@ export function VerseCover({
         <div className="verse-copy anim-rise">
           <div className="verse-period">
             <span aria-hidden="true" />
-            {zh ? '建安十九年 · 公元 214 年' : '214 AD · Late Han dynasty'}
+            {eraLabel || (zh ? '建安十九年 · 公元 214 年' : '214 AD · Late Han dynasty')}
           </div>
           <h1 id="verse-cover-title" className="font-brush" lang={lang}>
             {zh ? (
@@ -107,9 +113,10 @@ export function VerseCover({
             </blockquote>
           )}
           <p className="verse-intro">
-            {zh
-              ? `公元 214 年，汉室倾颓。你自 2026 年而来，携后世之学与 ${totalHeroes} 位名将的史书档案（${wanderingCount} 位尚在野）——择一主而事之，改写天下。`
-              : `214 AD: the Han is falling. You arrive from 2026 with tomorrow's science and the histories of ${totalHeroes} heroes (${wanderingCount} still unsworn). Choose a lord, and rewrite the age.`}
+            {introText ||
+              (zh
+                ? `公元 214 年，汉室倾颓。你自 2026 年而来，携后世之学与 ${totalHeroes} 位名将的史书档案（${wanderingCount} 位尚在野）——择一主而事之，改写天下。`
+                : `214 AD: the Han is falling. You arrive from 2026 with tomorrow's science and the histories of ${totalHeroes} heroes (${wanderingCount} still unsworn). Choose a lord, and rewrite the age.`)}
           </p>
         </div>
 
@@ -129,6 +136,8 @@ export function VerseCover({
         </figure>
       </section>
       </div>
+
+      {scenarioSlot && <div className="verse-scenario-band">{scenarioSlot}</div>}
 
       <section className="verse-lords" aria-labelledby="verse-lords-title">
         <div className="verse-lords-heading">

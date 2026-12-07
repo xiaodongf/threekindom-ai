@@ -33,6 +33,11 @@ import {
   getTimelineStage,
 } from '../game/engine.js';
 import { governorPlanOf } from '../game/governors.js';
+import {
+  computeScenarioScoreboard,
+  formatScenarioDateLabel,
+  getScenarioDefinition,
+} from '../game/scenarios/registry.js';
 import type { GameState, Language, PlayableFactionId } from '../game/types.js';
 import { SEASONS_TEXT, UI_TEXT, tLoc } from '../i18n/translations.js';
 import type { ClientUser, MultiplayerRoomSummary } from '../services/persistenceClient.js';
@@ -147,11 +152,17 @@ export function TopBar({
   const stage = getTimelineStage(state.chrono.divergence);
   const suspicionDanger = state.chrono.suspicion >= state.chrono.trust - 8;
 
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  const isTheater = scenarioDef.mode === 'theater_campaign';
+  const scoreboard = isTheater ? computeScenarioScoreboard(state) : null;
+  const myScore = scoreboard?.entries.find((e) => e.faction === state.playerFaction);
+
   const playerDisplayName =
     state.playerProfile.name || (lang === 'zh' ? '天命奇士' : 'Chrono-Strategist');
 
-  const dateLabel =
-    lang === 'zh'
+  const dateLabel = isTheater
+    ? `${tLoc(scenarioDef.shortTitle, lang)} · ${formatScenarioDateLabel(state, lang)}`
+    : lang === 'zh'
       ? `${state.year}年 · ${SEASONS_TEXT[state.season].zh}（第 ${state.turn} 季）`
       : `${state.year} AD · ${SEASONS_TEXT[state.season].en} · Turn ${state.turn}`;
 
@@ -319,23 +330,63 @@ export function TopBar({
           <CountUp value={totalTroops} showDelta />
         </Stat>
 
-        <Stat
-          icon={<Crown className={`${ICON} text-amber-300`} />}
-          tip={
-            <>
-              <TipTitle>{T('Cities', '城池')}</TipTitle>
-              <p>
-                {T(
-                  `You hold ${ownedCount}. Hold ${VICTORY_CITY_TARGET} to unify the realm.`,
-                  `现据 ${ownedCount} 城，据有 ${VICTORY_CITY_TARGET} 城即可一统天下。`
+        {isTheater && scoreboard && myScore ? (
+          <Stat
+            icon={<Crown className={`${ICON} text-amber-300`} />}
+            tip={
+              <>
+                <TipTitle>{tLoc(scenarioDef.title, lang)}</TipTitle>
+                <p>{tLoc(scenarioDef.victory.summary, lang)}</p>
+                <Ledger
+                  mark={scoreboard.entries.findIndex((e) => e.faction === state.playerFaction)}
+                  rows={scoreboard.entries.map((entry) => {
+                    const f = state.factions[entry.faction];
+                    const streakNote =
+                      entry.holdStreak > 0
+                        ? T(` · ${entry.holdStreak}/3 hold`, ` · 连据${entry.holdStreak}/3`)
+                        : '';
+                    return [
+                      `${tLoc(f.shortName, lang)} (${entry.citiesOwned}${T('c', '城')})`,
+                      `★${entry.objectivesHeld}/${scenarioDef.victory.objectiveCityIds.length} · ${entry.vp} VP${streakNote}`,
+                    ];
+                  })}
+                />
+                {scoreboard.nextWave && (
+                  <p className="mt-1.5 text-[11px] font-semibold">
+                    {T(
+                      `Next wave (M${scoreboard.nextWave.triggerTurn}): ${scoreboard.nextWave.headline.en}`,
+                      `下波援军（第${scoreboard.nextWave.triggerTurn}月）：${scoreboard.nextWave.headline.zh}`
+                    )}
+                  </p>
                 )}
-              </p>
-            </>
-          }
-        >
-          {ownedCount}
-          <span className="text-slate-400 font-normal">/{VICTORY_CITY_TARGET}</span>
-        </Stat>
+              </>
+            }
+          >
+            <span className="text-amber-300">★{myScore.objectivesHeld}</span>
+            <span className="text-slate-400 font-normal">
+              /{scenarioDef.victory.objectiveCityIds.length}
+            </span>
+            <span className="ml-1.5 text-amber-100">{myScore.vp} VP</span>
+          </Stat>
+        ) : (
+          <Stat
+            icon={<Crown className={`${ICON} text-amber-300`} />}
+            tip={
+              <>
+                <TipTitle>{T('Cities', '城池')}</TipTitle>
+                <p>
+                  {T(
+                    `You hold ${ownedCount}. Hold ${VICTORY_CITY_TARGET} to unify the realm.`,
+                    `现据 ${ownedCount} 城，据有 ${VICTORY_CITY_TARGET} 城即可一统天下。`
+                  )}
+                </p>
+              </>
+            }
+          >
+            {ownedCount}
+            <span className="text-slate-400 font-normal">/{VICTORY_CITY_TARGET}</span>
+          </Stat>
+        )}
 
         <Stat
           icon={<HeartHandshake className={`${ICON} text-emerald-300`} />}
@@ -682,7 +733,9 @@ export function TopBar({
               <span>
                 {activeMpRoom
                   ? tLoc(UI_TEXT.endKingdomTurn, lang)
-                  : tLoc(UI_TEXT.endTurn, lang)}
+                  : state.scenario?.turnUnit === 'month'
+                    ? T('End Month', '结束本月')
+                    : tLoc(UI_TEXT.endTurn, lang)}
               </span>
             </>
           )}

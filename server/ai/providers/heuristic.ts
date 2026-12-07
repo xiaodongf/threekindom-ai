@@ -4,6 +4,10 @@ import {
   isCityEligibleForAnySpecialty,
 } from '../../../src/game/citySpecialties.js';
 import { ACTION_COSTS } from '../../../src/game/data.js';
+import {
+  computeScenarioScoreboard,
+  getScenarioDefinition,
+} from '../../../src/game/scenarios/registry.js';
 import type {
   AITurnAction,
   City,
@@ -75,6 +79,43 @@ export function generateHeuristicAdvisorReply(
     return lang === 'zh'
       ? '奇士先生，我军已无立锥之地，当重整旗鼓再图霸业。'
       : 'Chrono-Strategist, we hold no commanderies left. We must begin anew.';
+  }
+
+  // Theater Mini-Campaign objective & countdown guidance
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  if (scenarioDef.mode === 'theater_campaign') {
+    const board = computeScenarioScoreboard(state);
+    const myEntry = board.entries.find((e) => e.faction === player);
+    const rivalDanger = board.entries.find(
+      (e) => e.faction !== player && !e.isEliminated && e.holdStreak >= 2
+    );
+    const asksScenario = /score|vp|win|objective|wave|reinforce|turn|month|分|胜|要塞|援军|回合/.test(
+      question.toLowerCase()
+    );
+    if (rivalDanger) {
+      const rName =
+        lang === 'zh'
+          ? state.factions[rivalDanger.faction].name.zh
+          : state.factions[rivalDanger.faction].name.en;
+      return lang === 'zh'
+        ? `十万火急！${rName}已连续 ${rivalDanger.holdStreak} 回合据有两座以上要塞，下回合便将夺取全役胜利！务必立即集中兵力攻破其一处要塞城池！`
+        : `Urgent warning! ${rName} has held 2+ objective strongholds for ${rivalDanger.holdStreak} consecutive turns and is 1 turn from winning the campaign! Strike one of their strongholds immediately!`;
+    }
+    if (asksScenario && myEntry) {
+      const objNames = scenarioDef.victory.objectiveCityIds
+        .map((id) => state.cities[id])
+        .filter((c): c is City => Boolean(c))
+        .map((c) => `${cityName(c, lang)}(${c.owner === 'neutral' ? (lang === 'zh' ? '中立' : 'Neutral') : lang === 'zh' ? state.factions[c.owner].shortName.zh : state.factions[c.owner].shortName.en})`)
+        .join(lang === 'zh' ? '、' : ', ');
+      const waveNote = board.nextWave
+        ? lang === 'zh'
+          ? `下一波援军将于第 ${board.nextWave.triggerTurn} 月抵达（${board.nextWave.headline.zh}）。`
+          : `Next reinforcements arrive on Month ${board.nextWave.triggerTurn} (${board.nextWave.headline.en}).`
+        : '';
+      return lang === 'zh'
+        ? `【${scenarioDef.shortTitle.zh} · 尚余 ${board.turnsRemaining ?? 0} 月】我军当前积分 ${myEntry.vp} VP（据 ${myEntry.objectivesHeld} 座要塞），三座核心要塞归属：${objNames}。${waveNote}切莫沉溺农商发展，直取要塞方为制胜之道！`
+        : `[${scenarioDef.shortTitle.en} · ${board.turnsRemaining ?? 0} mo left] We stand at ${myEntry.vp} VP (${myEntry.objectivesHeld} strongholds held). Key strongholds: ${objNames}. ${waveNote} Focus orders on strongholds and frontline pressure rather than long-term domestic growth!`;
+    }
   }
 
   // Warn about Court Suspicion if dangerously close to Trust!
@@ -416,6 +457,14 @@ export function generateHeuristicAITurn(
     };
   }
 
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  const isTheater = scenarioDef.mode === 'theater_campaign';
+  const objectiveSet = new Set(scenarioDef.victory.objectiveCityIds);
+  const board = isTheater ? computeScenarioScoreboard(state) : null;
+  const turnsLeft = board?.turnsRemaining ?? null;
+  const lateTheater = isTheater && turnsLeft !== null && turnsLeft <= 4;
+  const skipSlowEconomy = isTheater && (turnsLeft === null || turnsLeft <= 7);
+
   // 1. March on a neighbour when the odds are good, but never strip a border city bare: enough
   //    men stay behind to hold the walls against the strongest enemy garrison in reach.
   const mayAttack = (owner: City['owner']): boolean => {
@@ -427,7 +476,7 @@ export function generateHeuristicAITurn(
 
   let bestAttack: { from: City; to: City; score: number; ratio: number } | null = null;
   for (const from of owned) {
-    if (from.troops < 5500) continue;
+    if (from.troops < (lateTheater ? 4800 : 5500)) continue;
     for (const nid of from.neighbors) {
       const to = state.cities[nid];
       if (!to || !mayAttack(to.owner)) continue;
@@ -438,8 +487,9 @@ export function generateHeuristicAITurn(
         if (!other || other.id === to.id || other.owner === 'neutral') continue;
         if (mayAttack(other.owner)) threat = Math.max(threat, other.troops);
       }
-      const guard = Math.max(1800, threat * 0.5);
-      const ratio = Math.min(0.7, (from.troops - guard) / from.troops);
+      const guard = Math.max(1800, threat * (lateTheater ? 0.35 : 0.5));
+      const maxRatio = lateTheater && objectiveSet.has(to.id) ? 0.78 : 0.7;
+      const ratio = Math.min(maxRatio, (from.troops - guard) / from.troops);
       if (ratio < 0.45) continue;
 
       const sendTroops = from.troops * ratio;
@@ -449,9 +499,20 @@ export function generateHeuristicAITurn(
       const neutralBonus = to.owner === 'neutral' ? 0.18 : 0;
       const coalitionFocus =
         state.chrono.coalitionActive && to.owner === state.playerFaction ? 0.28 : 0;
-      const score = odds + neutralBonus + coalitionFocus;
+      const isObj = objectiveSet.has(to.id);
+      const defenderEntry =
+        board && to.owner !== 'neutral'
+          ? board.entries.find((e) => e.faction === to.owner)
+          : undefined;
+      const objectiveBonus = isObj
+        ? 0.35 +
+          (defenderEntry && (defenderEntry.holdStreak >= 2 || board?.leader === to.owner) ? 0.25 : 0) +
+          (lateTheater ? 0.15 : 0)
+        : 0;
+      const score = odds + neutralBonus + coalitionFocus + objectiveBonus;
+      const minThreshold = lateTheater && isObj ? 0.96 : 1.04;
 
-      if (score >= 1.04 && (!bestAttack || score > bestAttack.score)) {
+      if (score >= minThreshold && (!bestAttack || score > bestAttack.score)) {
         bestAttack = { from, to, score, ratio };
       }
     }
@@ -620,8 +681,8 @@ export function generateHeuristicAITurn(
     reasoning: pick.aspect === 'farm' ? 'Expand seasonal grain income.' : 'Expand seasonal gold income.',
   });
 
-  // 5. Charter a Commandery Specialization when the treasury is healthy and an eligible city is unspecialized.
-  if (faction.gold >= ACTION_COSTS.specializeGold + 180) {
+  // 5. Charter a Commandery Specialization when enabled & treasury is healthy.
+  if (scenarioDef.features.enableCitySpecialties && faction.gold >= ACTION_COSTS.specializeGold + 180) {
     const unspec = owned
       .filter((c) => !c.specialty && isCityEligibleForAnySpecialty(c))
       .sort(
@@ -660,15 +721,19 @@ export function generateHeuristicAITurn(
   }
 
   // 6. One season in four, with gold to spare, the realm is built up before more men are raised.
+  //    In short theater scenarios with limited turns left, skip slow domestic building for combat readiness.
   const economyCost = Math.max(ACTION_COSTS.farmGold, ACTION_COSTS.tradeGold);
-  if ((state.turn + owned.length) % 4 === 0 && faction.gold >= economyCost + 260) {
+  if (!skipSlowEconomy && (state.turn + owned.length) % 4 === 0 && faction.gold >= economyCost + 260) {
     const pick = pickEconomy();
     if (pick) return economyOrder(pick);
   }
 
-  // 6. Levy where the border is thinnest, leaving alone a city whose people are near unrest.
+  // 6b. Levy where the border (or owned objective stronghold) is thinnest, leaving alone restless cities.
   const recruitGold = factionId === 'wei' ? 153 : 180;
-  const levyCity = frontline.find((c) => c.support >= 30) ?? frontline[0];
+  const prioritizedFront = [...frontline].sort(
+    (a, b) => Number(objectiveSet.has(b.id)) - Number(objectiveSet.has(a.id)) || a.troops - b.troops
+  );
+  const levyCity = prioritizedFront.find((c) => c.support >= 30) ?? prioritizedFront[0];
 
   if (faction.gold >= recruitGold && faction.food >= 140 && levyCity) {
     const targetCity = levyCity;
@@ -682,14 +747,16 @@ export function generateHeuristicAITurn(
     };
   }
 
-  if (faction.gold >= economyCost) {
+  if (!skipSlowEconomy && faction.gold >= economyCost) {
     const pick = pickEconomy();
     if (pick) return economyOrder(pick);
   }
 
   const fortifiable = [...owned]
     .filter((c) => c.defense < 5)
-    .sort((a, b) => a.defense - b.defense)[0];
+    .sort(
+      (a, b) => Number(objectiveSet.has(b.id)) - Number(objectiveSet.has(a.id)) || a.defense - b.defense
+    )[0];
   if (faction.gold >= 200 && fortifiable) {
     return {
       action: { type: 'fortify', cityId: fortifiable.id },
@@ -699,6 +766,21 @@ export function generateHeuristicAITurn(
           : `Raise higher ramparts around ${cityName(fortifiable, lang)}!`,
       reasoning: 'Strengthen defensive walls.',
     };
+  }
+
+  // In theater scenarios, drill frontline garrisons before falling back to hold
+  if (isTheater && faction.gold >= ACTION_COSTS.drillGold) {
+    const drillable = [...prioritizedFront, ...owned].find((c) => c.drill < 90);
+    if (drillable) {
+      return {
+        action: { type: 'drill', cityId: drillable.id },
+        proclamation:
+          lang === 'zh'
+            ? `校场点兵操练${cityName(drillable, lang)}守军，静候决战！`
+            : `Drill the garrison at ${cityName(drillable, lang)} for the decisive clash!`,
+        reasoning: `Raise battle morale in ${cityName(drillable, lang)}.`,
+      };
+    }
   }
 
   return {

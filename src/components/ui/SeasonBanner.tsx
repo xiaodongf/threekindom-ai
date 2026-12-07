@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatMonthName } from '../../game/scenarios/registry.js';
 import type { Language, Season } from '../../game/types.js';
 import { prefersReducedMotion } from '../../utils/motion.js';
 import { Seal } from './Seal.js';
@@ -7,6 +8,8 @@ interface SeasonBannerProps {
   turn: number;
   year: number;
   season: Season;
+  month?: number;
+  maxTurns?: number | null;
   lang: Language;
 }
 
@@ -30,7 +33,7 @@ const SEASON_LINE: Record<Season, { en: string; zh: string }> = {
  * seconds; with reduced motion it is skipped entirely (the date in the top strip
  * already carries the information).
  */
-export function SeasonBanner({ turn, year, season, lang }: SeasonBannerProps) {
+export function SeasonBanner({ turn, year, season, month, maxTurns, lang }: SeasonBannerProps) {
   const [visible, setVisible] = useState<{ key: number; leaving: boolean } | null>(null);
   const lastTurn = useRef(turn);
 
@@ -68,7 +71,13 @@ export function SeasonBanner({ turn, year, season, lang }: SeasonBannerProps) {
         <Seal char={SEASON_CHAR[season]} size={46} stamped className="relative [animation-delay:240ms]" />
         <div className="relative anim-rise [animation-delay:160ms]">
           <div className="font-brush text-2xl font-bold text-slate-50 leading-none">
-            {lang === 'zh' ? `${year}年 · ${SEASON_CHAR[season]}` : `${SEASON_EN[season]}, ${year} AD`}
+            {typeof month === 'number'
+              ? lang === 'zh'
+                ? `${year}年${formatMonthName(month, 'zh')} · 第 ${turn}${maxTurns ? `/${maxTurns}` : ''} 月`
+                : `${formatMonthName(month, 'en')} ${year} AD · Month ${turn}${maxTurns ? `/${maxTurns}` : ''}`
+              : lang === 'zh'
+                ? `${year}年 · ${SEASON_CHAR[season]}`
+                : `${SEASON_EN[season]}, ${year} AD`}
           </div>
           <div className="mt-1 text-xs text-amber-200 tracking-wide">
             {SEASON_LINE[season][lang === 'zh' ? 'zh' : 'en']}

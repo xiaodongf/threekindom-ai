@@ -15,6 +15,7 @@ import {
   getCityWanderingHeroes,
   getStrikeableEnemyCityIds,
 } from '../game/engine.js';
+import { getScenarioDefinition } from '../game/scenarios/registry.js';
 import {
   CONTOUR_PATHS,
   ELEVATION_ZONES,
@@ -206,20 +207,63 @@ export function StrategyMap({
     const p = new URLSearchParams(window.location.search).get('mapView');
     return p === 'paper' || p === 'terrain' ? p : 'auto';
   });
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  // Both chart renderers store their centre in the same 1000 × 660 game projection.
+  const scenarioId = state.scenario?.scenarioId ?? 'grand_214';
+  const scenarioDef = getScenarioDefinition(scenarioId);
+  const objectiveCitySet = new Set(scenarioDef.victory.objectiveCityIds);
+  const theaterFocus = scenarioDef.mapFocus;
+
+  const [zoom, setZoom] = useState(() => (theaterFocus ? theaterFocus.defaultZoom : 1));
+  const [pan, setPan] = useState(() =>
+    theaterFocus
+      ? {
+          x: (MAP_WIDTH / 2 - theaterFocus.centerX) * theaterFocus.defaultZoom,
+          y: (MAP_HEIGHT / 2 - theaterFocus.centerY) * theaterFocus.defaultZoom,
+        }
+      : { x: 0, y: 0 }
+  );
+  // Reframe the camera whenever switching scenarios (e.g., Grand Campaign <-> Xiangfan / Red Cliffs)
+  const lastScenarioRef = useRef(scenarioId);
   useLayoutEffect(() => {
-    if (webgl || !camera.current) return;
-    const { x, y, zoom: savedZoom } = camera.current;
-    setZoom(savedZoom);
-    setPan({ x: (MAP_WIDTH / 2 - x) * savedZoom, y: (MAP_HEIGHT / 2 - y) * savedZoom });
-  }, [webgl]);
+    if (lastScenarioRef.current !== scenarioId) {
+      lastScenarioRef.current = scenarioId;
+      if (theaterFocus) {
+        camera.current = { x: theaterFocus.centerX, y: theaterFocus.centerY, zoom: theaterFocus.defaultZoom };
+      } else {
+        camera.current = null;
+      }
+    }
+    if (webgl) return;
+    if (camera.current) {
+      const { x, y, zoom: savedZoom } = camera.current;
+      setZoom(savedZoom);
+      setPan({ x: (MAP_WIDTH / 2 - x) * savedZoom, y: (MAP_HEIGHT / 2 - y) * savedZoom });
+    } else if (theaterFocus) {
+      setZoom(theaterFocus.defaultZoom);
+      setPan({
+        x: (MAP_WIDTH / 2 - theaterFocus.centerX) * theaterFocus.defaultZoom,
+        y: (MAP_HEIGHT / 2 - theaterFocus.centerY) * theaterFocus.defaultZoom,
+      });
+    } else {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    }
+  }, [webgl, scenarioId, theaterFocus]);
   function moveChart(z: number, offset: {x: number; y: number}) {
     camera.current = { ...camera.current, x: MAP_WIDTH / 2 - offset.x / z, y: MAP_HEIGHT / 2 - offset.y / z, zoom: z };
     setPan(offset);
     setZoom(z);
   }
+  const resetChartView = () => {
+    if (theaterFocus) {
+      const z = theaterFocus.defaultZoom;
+      moveChart(z, {
+        x: (MAP_WIDTH / 2 - theaterFocus.centerX) * z,
+        y: (MAP_HEIGHT / 2 - theaterFocus.centerY) * z,
+      });
+    } else {
+      applyZoom(1);
+    }
+  };
   const [isDragging, setIsDragging] = useState(false);
   const dragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0, moved: false });
 
@@ -467,11 +511,11 @@ export function StrategyMap({
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
-                {zoom > 1 && (
+                {(zoom > 1 || Boolean(theaterFocus)) && (
                   <button
                     type="button"
                     aria-label={lang === 'zh' ? '重置地图视角' : 'Reset map view'}
-                    onClick={() => applyZoom(1)}
+                    onClick={resetChartView}
                     className="p-1 text-slate-300 hover:bg-white/10 border-l border-slate-700 cursor-pointer"
                   >
                     <Maximize2 className="w-3 h-3" />
@@ -502,7 +546,7 @@ export function StrategyMap({
         {webgl ? (
           <Suspense fallback={null}>
             <WebGLStrategyMap
-              key={artLook}
+              key={`${artLook}-${scenarioId}`}
               cameraView={camera}
               state={state}
               lang={lang}
@@ -677,7 +721,7 @@ export function StrategyMap({
             </defs>
 
             <g transform={viewTransform}>
-              {painted ? <PaintedAtlasLand cities={state.cities} factions={state.factions} realms={showTerritory} geography={showGeoLabels} lang={lang} /> : <>
+              {painted ? <PaintedAtlasLand cities={state.cities} factions={state.factions} realms={showTerritory} geography={showGeoLabels} lang={lang} scenarioId={scenarioId} /> : <>
               {/* 1. Luminous Deep Ocean */}
               <rect
                 x="-120"
@@ -1076,6 +1120,7 @@ export function StrategyMap({
                 const wanderingHere = getCityWanderingHeroes(state, city.id);
 
                 const isStrikeTarget = attackMode && strikeableIds.has(city.id);
+                const isObjective = objectiveCitySet.has(city.id);
 
                 return (
                   <g
@@ -1093,6 +1138,19 @@ export function StrategyMap({
                     onMouseLeave={() => setHoveredCityId((prev) => (prev === city.id ? null : prev))}
                     className="cursor-pointer"
                   >
+                    {/* Objective Stronghold Golden Halo */}
+                    {isObjective && (
+                      <ellipse
+                        cx="0"
+                        cy="6"
+                        rx="33"
+                        ry="19"
+                        fill="#f5d061"
+                        fillOpacity="0.16"
+                        stroke="#f5d061"
+                        strokeWidth="2.2"
+                      />
+                    )}
                     {/* Attack Mode Pulsing Crimson Crosshair Target Reticle! */}
                     {isStrikeTarget && (
                       <g>

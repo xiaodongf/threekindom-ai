@@ -13,6 +13,7 @@ import {
   getCityWanderingHeroes,
   getStrikeableEnemyCityIds,
 } from '../game/engine.js';
+import { getInactiveBorderCities, getScenarioDefinition } from '../game/scenarios/registry.js';
 import { MAP_HEIGHT, MAP_WIDTH } from '../game/mapGeo.js';
 import type {
   City,
@@ -254,9 +255,23 @@ export function WebGLStrategyMap({
     // With the whole sheet in view the map shows provinces; closer than this it shows cities.
     const cityLevelBelow = fitDistance * 0.7;
     const provinceLevelAbove = fitDistance * 0.88;
-    // The whole realm: the sheet with a little air round it, seen from the south
-    const realmView: FlyGoal = { x: 0, z: 3.5, dist: fitDistance * 1.04 };
-    camera.position.set(0, realmView.dist * 0.82, realmView.z + realmView.dist * 0.572);
+    const scenarioId = live.current.state.scenario?.scenarioId;
+    const scenarioDef = getScenarioDefinition(scenarioId);
+    const mapFocus = scenarioDef.mapFocus;
+    const focusWorld = mapFocus ? mapToWorld(mapFocus.centerX, mapFocus.centerY) : null;
+    // The whole realm (or focused theater when playing a Turning Point mini-campaign)
+    const realmView: FlyGoal = focusWorld && mapFocus
+      ? {
+          x: focusWorld.wx,
+          z: focusWorld.wz,
+          dist: Math.max(30, Math.min(fitDistance * 0.68, fitDistance / mapFocus.defaultZoom)),
+        }
+      : { x: 0, z: 3.5, dist: fitDistance * 1.04 };
+    camera.position.set(
+      realmView.x,
+      realmView.dist * 0.82,
+      realmView.z + realmView.dist * 0.572
+    );
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -534,14 +549,19 @@ export function WebGLStrategyMap({
     resizeObserver.observe(container);
 
     const initialCities = Object.values(live.current.state.cities);
+    const activeCityIds = new Set(initialCities.map((c) => c.id));
+    const borderClipCities = getInactiveBorderCities(scenarioId);
+    // Feed inactive cities as neutral clips into terrain Voronoi so theater borders never stretch across China
+    const terrainCities =
+      borderClipCities.length > 0 ? [...initialCities, ...borderClipCities] : initialCities;
 
     (async () => {
-      const world = await buildMapWorld(initialCities, bag);
+      const world = await buildMapWorld(terrainCities, bag);
       if (disposed) return;
 
       const terrain = buildMapTerrain(
         world,
-        initialCities.map((c) => ({ x: c.x, y: c.y, provinceIndex: provinceIndex(c.province) })),
+        terrainCities.map((c) => ({ x: c.x, y: c.y, provinceIndex: provinceIndex(c.province) })),
         bag
       );
       scene.add(terrain.mesh);
@@ -551,8 +571,9 @@ export function WebGLStrategyMap({
       groundCityAt = (mapX, mapY) => {
         if (mapX < 0 || mapX > MAP_WIDTH || mapY < 0 || mapY > MAP_HEIGHT) return null;
         if (!world.isLand(mapX, mapY)) return null;
-        const city = initialCities[world.cityIndexAt(mapX, mapY)];
-        return city && Math.hypot(city.x - mapX, city.y - mapY) < 230 ? city : null;
+        const city = terrainCities[world.cityIndexAt(mapX, mapY)];
+        if (!city || !activeCityIds.has(city.id)) return null;
+        return Math.hypot(city.x - mapX, city.y - mapY) < 230 ? city : null;
       };
 
       const placeCity = (city: City) => {
@@ -1195,6 +1216,9 @@ export function WebGLStrategyMap({
   if (failed) return null;
 
   const zh = lang === 'zh';
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  const isTheater = scenarioDef.mode === 'theater_campaign';
+  const objectiveCitySet = new Set(scenarioDef.victory.objectiveCityIds);
   // Who holds how many cities of each province: the line under a province's name
   const holdings = PROVINCE_ORDER.map((id) => {
     const inProvince = cities.filter((c) => c.province === id);
@@ -1202,7 +1226,7 @@ export function WebGLStrategyMap({
       .map((fid) => ({ fid, n: inProvince.filter((c) => c.owner === fid).length }))
       .filter((row) => row.n > 0);
     return { id, counts, total: inProvince.length };
-  });
+  }).filter((h) => h.total > 0);
   const nearHolding = nearProvince ? holdings.find((h) => h.id === nearProvince) : undefined;
 
   const holdingChips = (counts: Array<{ fid: FactionId; n: number }>) =>
@@ -1299,11 +1323,12 @@ export function WebGLStrategyMap({
         {cities.map((city) => {
           const isSelected = city.id === selectedCityId;
           const isStrikeTarget = attackMode && strikeableIds.has(city.id);
-          const asDot = provinceLevel && !isChiefCity(city);
+          const isObjective = objectiveCitySet.has(city.id);
+          const asDot = provinceLevel && !isChiefCity(city) && !isObjective;
           // On the province map a seat's model stands under its province's name and needs no
-          // plaque of its own; the three capitals, the chosen city and strike targets keep theirs.
+          // plaque of its own; capitals, objective strongholds, chosen city and strike targets keep theirs.
           const unnamed =
-            provinceLevel && !asDot && !city.isCapital && !isSelected && !isStrikeTarget;
+            provinceLevel && !asDot && !city.isCapital && !isObjective && !isSelected && !isStrikeTarget;
           const generals = asDot || provinceLevel ? [] : getCityGenerals(state, city.id);
           const wandering = asDot || provinceLevel ? [] : getCityWanderingHeroes(state, city.id);
           const choose = () => {
@@ -1410,17 +1435,32 @@ export function WebGLStrategyMap({
                         ? 'border-rose-400 ring-2 ring-rose-500/60 animate-pulse'
                         : isSelected
                           ? 'border-amber-300 ring-1 ring-amber-300/70'
-                          : 'border-black/60 hover:border-amber-300/80'
+                          : isObjective
+                            ? 'border-amber-300/90 ring-1 ring-amber-300/50'
+                            : 'border-black/60 hover:border-amber-300/80'
                     }`}
                   >
                     <span className="w-1.5 shrink-0" style={{ backgroundColor: FACTION_CSS[city.owner] }} />
                     <span
                       className={`px-2 py-0.5 font-display font-bold leading-tight whitespace-nowrap ${
                         paperShown ? 'bg-[#efe6cf] text-[#1c1712]' : 'bg-slate-950/90 text-slate-50'
-                      } ${city.isCapital ? 'text-[15px]' : 'text-[13px]'}`}
+                      } ${city.isCapital || isObjective ? 'text-[15px]' : 'text-[13px]'}`}
                     >
-                      {city.isCapital && <span className="mr-1 text-amber-400">★</span>}
-                      {!city.isCapital && getCityLandmark(city.id) && (
+                      {((!isTheater && city.isCapital) || isObjective) && (
+                        <span
+                          title={
+                            isObjective
+                              ? zh
+                                ? '战略要塞（积分与胜利核心）'
+                                : 'Objective Stronghold (Key for Victory & VP)'
+                              : undefined
+                          }
+                          className={`mr-1 ${isObjective ? 'text-amber-300' : 'text-amber-400'}`}
+                        >
+                          ★
+                        </span>
+                      )}
+                      {!(!isTheater && city.isCapital) && !isObjective && getCityLandmark(city.id) && (
                         <span
                           title={`${tLoc(getCityLandmark(city.id)!.name, lang)} · ${tLoc(getCityLandmark(city.id)!.summary, lang)}`}
                           className="mr-1 text-amber-300/90 text-[10px]"

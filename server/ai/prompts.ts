@@ -6,6 +6,11 @@ import type {
   PlayableFactionId,
 } from '../../src/game/types.js';
 import { VICTORY_CITY_TARGET } from '../../src/game/data.js';
+import {
+  computeScenarioScoreboard,
+  formatScenarioDateLabel,
+  getScenarioDefinition,
+} from '../../src/game/scenarios/registry.js';
 
 const RULER_PERSONAS: Record<PlayableFactionId, { en: string; zh: string }> = {
   wei: {
@@ -65,11 +70,43 @@ export function summarizeGameStateForAI(state: GameState, lang: Language): strin
     .map((e) => (lang === 'zh' ? e.text.zh : e.text.en))
     .join('\n');
 
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  const isTheater = scenarioDef.mode === 'theater_campaign';
+  const dateText = formatScenarioDateLabel(state, lang);
+  const scenarioLines: string[] = [];
+  if (isTheater) {
+    const board = computeScenarioScoreboard(state);
+    const objStatus = scenarioDef.victory.objectiveCityIds
+      .map((cid) => {
+        const c = state.cities[cid];
+        return c ? `${lang === 'zh' ? c.name.zh : c.name.en}(id:${cid}, owner:${c.owner}, troops:${c.troops})` : cid;
+      })
+      .join(', ');
+    const vpSummary = board.entries
+      .map((e) => `${e.faction.toUpperCase()}=${e.vp}VP(obj:${e.objectivesHeld},streak:${e.holdStreak})`)
+      .join(' | ');
+    scenarioLines.push(
+      `Turning Point Scenario: ${lang === 'zh' ? scenarioDef.title.zh : scenarioDef.title.en} (${board.turnsRemaining ?? 0} turns remaining out of ${scenarioDef.victory.maxTurns}).`,
+      `Victory Rule: ${lang === 'zh' ? scenarioDef.victory.summary.zh : scenarioDef.victory.summary.en}`,
+      `Key Objective Strongholds: ${objStatus}`,
+      `Scoreboard: ${vpSummary}`
+    );
+    if (board.nextWave) {
+      scenarioLines.push(
+        `Next Scheduled Reinforcements: Turn ${board.nextWave.triggerTurn} — ${board.nextWave.faction.toUpperCase()} at ${board.nextWave.cityId} (+${board.nextWave.troops} troops).`
+      );
+    }
+  } else {
+    scenarioLines.push(
+      `Map: ${Object.keys(state.cities).length} cities in 11 Han provinces; a realm that holds ${VICTORY_CITY_TARGET} unifies the land. Armies move only between neighbouring cities.`
+    );
+  }
+
   return [
-    `Turn ${state.turn} (${state.year} AD, ${state.season}). Player is a Time-Traveler ("Chrono-Strategist") advising ${state.playerFaction.toUpperCase()}.`,
-    `Map: ${Object.keys(state.cities).length} cities in 11 Han provinces; a realm that holds ${VICTORY_CITY_TARGET} unifies the land. Armies move only between neighbouring cities.`,
+    `Date: ${dateText}. Player is a Time-Traveler ("Chrono-Strategist") advising ${state.playerFaction.toUpperCase()}.`,
+    ...scenarioLines,
     `Chrono Status: LordTrust=${state.chrono.trust}/100, CourtSuspicion=${state.chrono.suspicion}/100, TimelineDivergence=${state.chrono.divergence}%, CoalitionActive=${state.chrono.coalitionActive}, PlayerModernTech=[${state.chrono.unlockedTechs.join(',') || 'none'}].`,
-    `Wandering Heroes: ${wandering || 'none'}.`,
+    ...(scenarioDef.features.enableWanderingHeroes ? [`Wandering Heroes: ${wandering || 'none'}.`] : []),
     `Factions:`,
     ...factionLines,
     `Neutral cities: ${neutralCities || 'None'}`,
@@ -266,6 +303,14 @@ export function buildAITurnPrompt(
   const persona = RULER_PERSONAS[factionId][lang];
   const ownedCities = Object.values(state.cities).filter((c) => c.owner === factionId);
   const ownedIds = ownedCities.map((c) => c.id).join(', ');
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  const isTheater = scenarioDef.mode === 'theater_campaign';
+  const board = isTheater ? computeScenarioScoreboard(state) : null;
+  const theaterNote = isTheater
+    ? lang === 'zh'
+      ? `【历史转折战役：${scenarioDef.shortTitle.zh}（尚余 ${board?.turnsRemaining ?? 0} 月）】核心要塞为 [${scenarioDef.victory.objectiveCityIds.join(', ')}]。请全力争夺或固守要塞城池以赢取积分或连据取胜；勿在短局中浪费回合于缓慢农商发展或 specialize！`
+      : `TURNING POINT SCENARIO (${scenarioDef.shortTitle.en}, ${board?.turnsRemaining ?? 0} months left): Objective strongholds are [${scenarioDef.victory.objectiveCityIds.join(', ')}]. Fight aggressively to seize or defend these strongholds for immediate victory or top VP; avoid slow farm/trade/specialize orders in this short campaign!`
+    : '';
   const coalitionNote = state.chrono.coalitionActive
     ? lang === 'zh'
       ? '【天下合纵已启动】：请优先集结兵力猛攻、夜袭或火攻轰击玩家势力，切勿攻打盟友！'
@@ -274,14 +319,14 @@ export function buildAITurnPrompt(
 
   const systemInstruction =
     lang === 'zh'
-      ? `你是三国策略游戏中的 AI 君主：${persona}。你当前掌管城池 ID：[${ownedIds}]。${coalitionNote}
+      ? `你是三国策略游戏中的 AI 君主：${persona}。你当前掌管城池 ID：[${ownedIds}]。${theaterNote}${coalitionNote}
 请为本回合选择最佳单一战略行动，严格返回 JSON：
 1. attack 需 cityId 兵力 >= 4500 且 targetCityId 在其 neighbors 中（严禁违背停战盟约 truceTurns > 0）。
 2. raid（夜袭劫营）需 cityId 兵力 >= 2500 且 targetCityId 邻接（避开 truce 盟友），适合消耗高守军敌城并劫粮。
 3. bombard（火攻轰城）需 cityId 兵力 >= 3000、国库 >= 150 且邻接敌城城防 >= 3（若城墙已破损且城防 < 4 则勿重复火攻，应转为强攻或发展；避开 truce 盟友）。
 4. recruit 需国库 >= 180 且粮草 >= 140（募兵使该城民心 -6、训练度下降）；farm（国库 >= 120，farming < 5，增粮）；trade（国库 >= 120，trade < 5，增金）；drill（国库 >= 80，drill < 100，训练度高则战场士气高）；relief（粮草 >= 160，support < 100，开仓赈济回升民心；民心低于 25 则每季逃兵且收入减少）；fortify（国库 >= 200，城防 < 5）。
 5. proclamation 与 reasoning 使用简短中文。`
-      : `You are an autonomous Three Kingdoms AI warlord: ${persona}. You own city IDs: [${ownedIds}]. ${coalitionNote}
+      : `You are an autonomous Three Kingdoms AI warlord: ${persona}. You own city IDs: [${ownedIds}]. ${theaterNote} ${coalitionNote}
 Choose the single strongest strategic action and return strictly valid JSON:
 1. "attack": owned cityId (>= 4500 troops) vs adjacent enemy/neutral targetCityId (NEVER violate active truces).
 2. "raid": hit-and-run night raid (cityId >= 2500 troops, respect active truces) to thin a heavily defended neighbor & plunder supplies.

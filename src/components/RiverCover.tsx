@@ -11,6 +11,8 @@ interface RiverCoverProps {
   onMultiplayer?: () => void;
   onAccount?: () => void;
   accountName?: string;
+  eraLabel?: string;
+  scenarioSlot?: ReactNode;
   resume: ReactNode;
   playerName: string;
   setPlayerName: (name: string) => void;
@@ -44,7 +46,10 @@ export function RiverCover(props: RiverCoverProps) {
       <main>
         <section className="river-opening" aria-labelledby="river-cover-title">
           <div className="river-cover-copy">
-            <div className="river-period"><span aria-hidden="true" />{zh ? '建安十九年 · 公元 214 年' : '214 AD  /  Late Han dynasty'}</div>
+            <div className="river-period">
+              <span aria-hidden="true" />
+              {props.eraLabel || (zh ? '建安十九年 · 公元 214 年' : '214 AD  /  Late Han dynasty')}
+            </div>
             <h1 id="river-cover-title" lang={lang}>{zh ? <>三国志<sup>AI</sup></> : <>Three<br />Kingdoms<sup>AI</sup></>}</h1>
             <figure className="river-verse">
               <blockquote>
@@ -61,6 +66,7 @@ export function RiverCover(props: RiverCoverProps) {
             alt={zh ? '一轮红日映着青山，长江卷起白浪。岸边的渔父与樵夫举杯相对。' : 'A red sun hangs over blue-green mountains. The Yangtze breaks into white waves as a fisherman and woodcutter raise their cups on the bank.'} />
         </section>
         {props.resume}
+        {props.scenarioSlot}
         <section className="river-lords" aria-labelledby="river-lords-title">
           <h2 id="river-lords-title">{zh ? '择一主而事' : 'Choose your lord'}</h2>
           {lords.map(lord => (

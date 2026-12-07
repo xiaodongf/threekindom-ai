@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, Landmark, ScrollText } from 'lucide-react';
 import { PROVINCES, PROVINCE_ORDER } from '../game/data.js';
+import { getScenarioDefinition } from '../game/scenarios/registry.js';
 import type { FactionId, GameState, Language } from '../game/types.js';
 import { tLoc } from '../i18n/translations.js';
 
@@ -31,6 +32,10 @@ export function ProvinceRegister({ state, lang, selectedCityId, onSelectCity, on
   // Open while nothing is chosen; once a city is on the sheet the register folds to one line
   const [open, setOpen] = useState(!selected);
   const cities = Object.values(state.cities);
+  const activeProvinces = PROVINCE_ORDER.filter((id) => cities.some((c) => c.province === id));
+  const scenarioDef = getScenarioDefinition(state.scenario?.scenarioId);
+  const isTheater = scenarioDef.mode === 'theater_campaign';
+  const objectiveSet = new Set(scenarioDef.victory.objectiveCityIds);
 
   return (
     <section className="border-b border-white/10">
@@ -47,8 +52,8 @@ export function ProvinceRegister({ state, lang, selectedCityId, onSelectCity, on
             {selected
               ? `${tLoc(PROVINCES[selected.province].name, lang)} · ${tLoc(selected.name, lang)}`
               : zh
-                ? `十一州 · ${cities.length} 城`
-                : `11 provinces · ${cities.length} cities`}
+                ? `${activeProvinces.length} 州 · ${cities.length} 城`
+                : `${activeProvinces.length} provinces · ${cities.length} cities`}
           </span>
         </span>
         <ChevronDown
@@ -69,7 +74,7 @@ export function ProvinceRegister({ state, lang, selectedCityId, onSelectCity, on
 
       {open && (
         <div className="px-4 pb-3 space-y-2.5">
-          {PROVINCE_ORDER.map((id) => {
+          {activeProvinces.map((id) => {
             const inProvince = cities.filter((c) => c.province === id);
             const counts = (['wei', 'shu', 'wu', 'neutral'] as FactionId[])
               .map((fid) => ({ fid, n: inProvince.filter((c) => c.owner === fid).length }))
@@ -104,6 +109,7 @@ export function ProvinceRegister({ state, lang, selectedCityId, onSelectCity, on
                   {inProvince.map((city) => {
                     const isSelected = city.id === selectedCityId;
                     const mine = city.owner === state.playerFaction;
+                    const isObj = objectiveSet.has(city.id);
                     return (
                       <button
                         key={city.id}
@@ -112,7 +118,9 @@ export function ProvinceRegister({ state, lang, selectedCityId, onSelectCity, on
                         className={`flex items-stretch rounded-sm overflow-hidden border text-left cursor-pointer ${
                           isSelected
                             ? 'border-amber-300 bg-amber-300/10'
-                            : 'border-white/10 bg-black/20 hover:border-amber-300/50'
+                            : isObj
+                              ? 'border-amber-400/50 bg-amber-500/10 hover:border-amber-300'
+                              : 'border-white/10 bg-black/20 hover:border-amber-300/50'
                         }`}
                       >
                         <span className="w-1 shrink-0" style={{ backgroundColor: FACTION_CSS[city.owner] }} />
@@ -120,7 +128,9 @@ export function ProvinceRegister({ state, lang, selectedCityId, onSelectCity, on
                           <span
                             className={`truncate text-xs ${mine ? 'font-bold text-[#f7efe0]' : 'text-[#d9d2c2]'}`}
                           >
-                            {city.isCapital && <span className="mr-1 text-amber-400">★</span>}
+                            {((!isTheater && city.isCapital) || isObj) && (
+                              <span className="mr-1 text-amber-400">★</span>
+                            )}
                             {tLoc(city.name, lang)}
                           </span>
                           <span className="text-[11px] tabular-nums text-[#9ea3ae]">
