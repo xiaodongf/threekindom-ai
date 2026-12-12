@@ -19,6 +19,9 @@ export const ALL_PLAYABLE_FACTIONS: readonly PlayableFactionId[] = [
   'yuanshu',
   'mateng',
   'liuzhang',
+  'zhanglu',
+  'taoqian',
+  'kongrong',
 ] as const;
 
 export const CLASSIC_THREE_FACTIONS: readonly PlayableFactionId[] = ['wei', 'shu', 'wu'] as const;
@@ -142,6 +145,25 @@ export const FACTION_TRAIT_MODIFIERS: Record<PlayableFactionId, FactionTraitModi
     foodIncomeMult: 1.2,
     mountainDefBonus: 0.15,
   },
+  zhanglu: {
+    ...DEFAULT_TRAITS,
+    foodIncomeMult: 1.18,
+    mountainDefBonus: 0.14,
+    supportRestDelta: 10,
+  },
+  taoqian: {
+    ...DEFAULT_TRAITS,
+    goldIncomeMult: 1.15,
+    foodIncomeMult: 1.15,
+    governorSpeedMult: 1.12,
+    supportRestDelta: 8,
+  },
+  kongrong: {
+    ...DEFAULT_TRAITS,
+    goldIncomeMult: 1.15,
+    governorSpeedMult: 1.15,
+    heroRecruitBonus: 12,
+  },
 };
 
 export function getFactionModifiers(faction: FactionId): FactionTraitModifiers {
@@ -161,6 +183,9 @@ export const DEFAULT_RULER_HERO_ID: Record<PlayableFactionId, string> = {
   yuanshu: 'yuanshu',
   mateng: 'mateng',
   liuzhang: 'liuzhang',
+  zhanglu: 'zhanglu',
+  taoqian: 'taoqian',
+  kongrong: 'kongrong',
 };
 
 /** Full catalog of all 10 playable warlord definitions (used for scenario assembly and cross-era lookups). */
@@ -374,6 +399,69 @@ export function createAllFactionsCatalog(): Record<PlayableFactionId, FactionSta
       difficulty: 'normal',
       gold: 1020,
       food: 1320,
+      isEliminated: false,
+    },
+    zhanglu: {
+      id: 'zhanglu',
+      name: { en: 'Zhang Lu of Hanzhong', zh: '汉中张鲁' },
+      shortName: { en: 'Zhang Lu', zh: '鲁' },
+      rulerName: { en: 'Zhang Lu', zh: '张鲁' },
+      rulerTitle: { en: 'Celestial Master of Hanzhong', zh: '五斗米道天师 · 汉宁主' },
+      advisorName: { en: 'Yan Pu', zh: '阎圃' },
+      advisorTitle: { en: 'Counselor of Hanzhong', zh: '汉中谋主' },
+      color: '#b89c3a',
+      accent: '#f0e0a1',
+      bannerChar: '鲁',
+      traitName: { en: 'Five Pecks of Rice', zh: '五斗米道' },
+      traitDesc: {
+        en: '+18% Food harvest, +14% mountain defense, and charitable granaries (+10 resting city support).',
+        zh: '义舍济民粮产 +18%、秦巴山地防守 +14%、治下民心基准 +10。',
+      },
+      difficulty: 'challenging',
+      gold: 880,
+      food: 1260,
+      isEliminated: false,
+    },
+    taoqian: {
+      id: 'taoqian',
+      name: { en: 'Tao Qian of Xuzhou', zh: '徐州陶谦' },
+      shortName: { en: 'Tao Qian', zh: '陶' },
+      rulerName: { en: 'Tao Qian', zh: '陶谦' },
+      rulerTitle: { en: 'Governor of Xuzhou', zh: '徐州牧 · 丹阳宿将' },
+      advisorName: { en: 'Mi Zhu', zh: '糜竺' },
+      advisorTitle: { en: 'Grand Steward of Xuzhou', zh: '徐州别驾 · 富商名士' },
+      color: '#a35b43',
+      accent: '#ebbaa9',
+      bannerChar: '陶',
+      traitName: { en: 'Granaries of Xuzhou', zh: '徐州富庶' },
+      traitDesc: {
+        en: '+15% Gold & Food tax income, +12% faster governor works, and high civic support (+8 resting support).',
+        zh: '徐州沃野粮饷 +15%、太守施政效率 +12%、治下民心基准 +8。',
+      },
+      difficulty: 'challenging',
+      gold: 1080,
+      food: 1200,
+      isEliminated: false,
+    },
+    kongrong: {
+      id: 'kongrong',
+      name: { en: 'Kong Rong of Beihai', zh: '北海孔融' },
+      shortName: { en: 'Kong Rong', zh: '孔' },
+      rulerName: { en: 'Kong Rong', zh: '孔融' },
+      rulerTitle: { en: 'Chancellor of Beihai', zh: '北海相 · 建安七子之首' },
+      advisorName: { en: 'Taishi Ci', zh: '太史慈' },
+      advisorTitle: { en: 'Defender of Beihai', zh: '义烈勇将' },
+      color: '#36829c',
+      accent: '#a9dce8',
+      bannerChar: '孔',
+      traitName: { en: 'Sage of Beihai', zh: '孔门遗风' },
+      traitDesc: {
+        en: '+15% Trade gold, +15% governor work speed, and renowned scholarship (+12 wandering hero recruitment).',
+        zh: '商贸税收 +15%、太守治政效率 +15%，海内文名招揽在野名将大增。',
+      },
+      difficulty: 'hard',
+      gold: 940,
+      food: 960,
       isEliminated: false,
     },
   };

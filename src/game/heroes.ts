@@ -238,6 +238,39 @@ export const EARLY_HERO_BONDS: Record<string, HeroBond> = {
     combatBonus: 0.18,
     loyaltyBonus: 3,
   },
+  hanzhong_way: {
+    id: 'hanzhong_way',
+    name: { en: 'Celestial Hall of Hanzhong', zh: '汉中五斗米' },
+    desc: {
+      en: 'Zhang Lu & Yan Pu governing or defending together: +18% mountain defense & devotion.',
+      zh: '张鲁与阎圃同守汉中：道政相济，战力 +18%。',
+    },
+    memberIds: ['zhanglu', 'yanpu'],
+    combatBonus: 0.18,
+    loyaltyBonus: 5,
+  },
+  xuzhou_guardians: {
+    id: 'xuzhou_guardians',
+    name: { en: 'Guardians of Xuzhou', zh: '徐州义士' },
+    desc: {
+      en: 'Tao Qian, Mi Zhu, Zang Ba & Liu Bei together: +16% morale & civic devotion.',
+      zh: '陶谦、糜竺、臧霸、刘备任意两人以上协守：战力 +16%。',
+    },
+    memberIds: ['taoqian', 'mizhu', 'zangba', 'liubei'],
+    combatBonus: 0.16,
+    loyaltyBonus: 4,
+  },
+  beihai_rescue: {
+    id: 'beihai_rescue',
+    name: { en: 'Rescue of Beihai', zh: '北海解围' },
+    desc: {
+      en: 'Kong Rong, Taishi Ci & Liu Bei fighting together: +18% righteous combat power.',
+      zh: '孔融、太史慈、刘备任意两人以上并肩：义烈驰援，战力 +18%。',
+    },
+    memberIds: ['kongrong', 'taishici', 'liubei'],
+    combatBonus: 0.18,
+    loyaltyBonus: 5,
+  },
 };
 
 export const ALL_HERO_BONDS: Record<string, HeroBond> = {

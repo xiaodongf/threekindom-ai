@@ -24,7 +24,7 @@ describe('3D Cavalry Duel Roster & Choreography', () => {
 
   it('provides an explicit mounted Three Kingdoms visual profile for every hero across all eras', () => {
     const heroIds = Object.keys(allHeroes);
-    expect(heroIds.length).toBeGreaterThanOrEqual(73);
+    expect(heroIds.length).toBeGreaterThanOrEqual(78);
 
     for (const id of heroIds) {
       expect(HERO_DUEL_PROFILES[id], `Missing duel profile for ${id}`).toBeDefined();
@@ -43,6 +43,9 @@ describe('3D Cavalry Duel Roster & Choreography', () => {
     expect(HERO_DUEL_PROFILES.lubu.hasTwinPlumes).toBe(true);
     expect(HERO_DUEL_PROFILES.zhaoyun.horseCoat).toBe('white_dragon');
     expect(HERO_DUEL_PROFILES.zhugeliang.weaponClass).toBe('fan');
+    expect(HERO_DUEL_PROFILES.zhanglu.weaponClass).toBe('jian');
+    expect(HERO_DUEL_PROFILES.kongrong.weaponClass).toBe('fan');
+    expect(HERO_DUEL_PROFILES.taoqian.weaponClass).toBe('jian');
   });
 
   it('classifies all stance matchups and builds valid choreography plans', () => {

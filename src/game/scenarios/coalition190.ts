@@ -53,7 +53,18 @@ function pickCoalition190StoryEvent(state: GameState): StoryEvent | null {
     return {
       id: 'c190_hulao_pass',
       kind: 'fated_crisis',
-      heroId: playerFaction === 'shu' ? 'guanyu' : playerFaction === 'wu' ? 'sunjian' : 'yuanshao',
+      heroId:
+        playerFaction === 'shu'
+          ? 'guanyu'
+          : playerFaction === 'wu'
+            ? 'sunjian'
+            : playerFaction === 'kongrong'
+              ? 'kongrong'
+              : playerFaction === 'taoqian'
+                ? 'taoqian'
+                : playerFaction === 'zhanglu'
+                  ? 'zhanglu'
+                  : 'yuanshao',
       title: {
         en: 'Warriors Before Hulao Pass (虎牢关战吕布)',
         zh: '虎牢关前：联军共拒西凉悍将',
@@ -335,7 +346,16 @@ function resolveCoalition190StoryEvent(
   };
 }
 
-const COALITION_MEMBERS: PlayableFactionId[] = ['yuan', 'wei', 'shu', 'wu', 'yuanshu', 'mateng'];
+const COALITION_MEMBERS: PlayableFactionId[] = [
+  'yuan',
+  'wei',
+  'shu',
+  'wu',
+  'yuanshu',
+  'mateng',
+  'taoqian',
+  'kongrong',
+];
 
 function buildCoalition190Diplomacy(): Record<
   string,
@@ -355,10 +375,14 @@ function buildCoalition190Diplomacy(): Record<
       ov[k] = { score: 30, status: 'truce', truceTurnsLeft: 3 };
     }
   }
-  // Historical early rivalries
+  // Historical early rivalries & friendships
   ov['yuan-yuanshu'] = { score: -25, status: 'hostile', truceTurnsLeft: 0 };
   ov['liubiao-wu'] = { score: -35, status: 'hostile', truceTurnsLeft: 0 };
   ov['liubiao-yuanshu'] = { score: -30, status: 'hostile', truceTurnsLeft: 0 };
+  ov['liuzhang-zhanglu'] = { score: -35, status: 'hostile', truceTurnsLeft: 0 };
+  ov['kongrong-shu'] = { score: 45, status: 'truce', truceTurnsLeft: 4 };
+  ov['shu-taoqian'] = { score: 45, status: 'truce', truceTurnsLeft: 4 };
+  ov['kongrong-taoqian'] = { score: 40, status: 'truce', truceTurnsLeft: 4 };
   return ov;
 }
 
@@ -374,16 +398,16 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
     zh: '190 · 讨伐董卓',
   },
   subtitle: {
-    en: 'Early Stage · 9 Joinable Zhuhous · Join Dong Zhuo, Yuan Shao, Sun Jian, Liu Biao, Ma Teng, or rising Cao Cao & Liu Bei!',
-    zh: '汉末初期 · 九路诸侯任选投效 · 辅佐董卓、袁绍、孙坚、刘表、马腾，或助草创曹刘崛起！',
+    en: 'Early Stage · 12 Joinable Zhuhous · Join Dong Zhuo, Yuan Shao, Sun Jian, Tao Qian, Kong Rong, Zhang Lu, Ma Teng, or rising Cao Cao & Liu Bei!',
+    zh: '汉末初期 · 十二路诸侯任选投效 · 辅佐董卓、袁绍、孙坚、陶谦、孔融、张鲁、马腾，或助草创曹刘崛起！',
   },
   eraLabel: {
     en: '190 AD · Chuping Year 1 · Coalition Era',
     zh: '初平元年 · 公元 190 年 · 讨董风云',
   },
   briefing: {
-    en: `Dong Zhuo has seized Luoyang and Emperor Xian with Lü Bu at his side, sparking the great Coalition of Warlords! Choose from 9 early-stage zhuhous across all 32 cities — rally the coalition, play underdog Cao Cao or Liu Bei, or rewrite history by saving Dong Zhuo’s empire! Hold ${VICTORY_CITY_TARGET} cities to unify China.`,
-    zh: `董卓挟天子据洛阳、吕布耀武虎牢关，天下诸侯共举义旗！九路初期诸侯任君择主：可佐袁绍盟主、江东猛虎孙坚、荆州刘表、西凉马腾，可助尚在草创的曹操刘备，亦可逆天改命辅佐董卓化解连环计！据有 ${VICTORY_CITY_TARGET} 城即可一统华夏。`,
+    en: `Dong Zhuo has seized Luoyang and Emperor Xian with Lü Bu at his side, sparking the great Coalition of Warlords! Choose from 12 early-stage zhuhous across all 32 cities — rally the coalition, defend Xuzhou with Tao Qian, safeguard Beihai with Kong Rong, preach the Five Pecks of Rice in Hanzhong with Zhang Lu, or rewrite history by saving Dong Zhuo’s empire! Hold ${VICTORY_CITY_TARGET} cities to unify China.`,
+    zh: `董卓挟天子据洛阳、吕布耀武虎牢关，天下诸侯共举义旗！十二路初期诸侯任君择主：可佐袁绍盟主、江东猛虎孙坚、徐州陶谦、北海孔融、汉中张鲁、荆州刘表、西凉马腾，可助尚在草创的曹操刘备，亦可逆天改命辅佐董卓化解连环计！据有 ${VICTORY_CITY_TARGET} 城即可一统华夏。`,
   },
   historicalOutcome: {
     en: 'Historically, the coalition fractured after Dong Zhuo burned Luoyang and fled to Chang’an, plunging China into a decade of multi-warlord civil war.',
@@ -391,13 +415,26 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
   },
   estimatedMinutes: [180, 360],
   recommendedPlayers: {
-    en: '1–9 Players · Early Grand Campaign',
-    zh: '单人 / 多人联机 · 初期全图长局',
+    en: '1–12 Players · Early Grand Campaign',
+    zh: '单人 / 多人联机 · 十二诸侯全图长局',
   },
   startYear: 190,
   startSeason: 'spring',
   turnUnit: 'season',
-  playableFactions: ['dong', 'yuan', 'wei', 'shu', 'wu', 'liubiao', 'yuanshu', 'mateng', 'liuzhang'],
+  playableFactions: [
+    'dong',
+    'yuan',
+    'wei',
+    'shu',
+    'wu',
+    'liubiao',
+    'yuanshu',
+    'mateng',
+    'liuzhang',
+    'taoqian',
+    'kongrong',
+    'zhanglu',
+  ],
   activeCityIds: null,
   coverRulerIds: {
     dong: 'dongzhuo',
@@ -409,6 +446,9 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
     yuanshu: 'yuanshu',
     mateng: 'mateng',
     liuzhang: 'liuzhang',
+    taoqian: 'taoqian',
+    kongrong: 'kongrong',
+    zhanglu: 'zhanglu',
   },
   factionOverrides: {
     wei: {
@@ -418,8 +458,8 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
       advisorName: { en: 'Xiahou Dun', zh: '夏侯惇' },
       advisorTitle: { en: 'Chief Commander', zh: '司马大将' },
       difficulty: 'challenging',
-      gold: 920,
-      food: 1020,
+      gold: 960,
+      food: 1060,
     },
     shu: {
       name: { en: 'Liu Bei of Pingyuan', zh: '平原刘备' },
@@ -428,8 +468,8 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
       advisorName: { en: 'Guan Yu', zh: '关羽' },
       advisorTitle: { en: 'Sworn Brother', zh: '义弟猛将' },
       difficulty: 'hard',
-      gold: 780,
-      food: 880,
+      gold: 800,
+      food: 900,
     },
     wu: {
       name: { en: 'Sun Jian of Changsha', zh: '长沙孙坚' },
@@ -460,11 +500,16 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
     // Yuan Shao (Hebei)
     ye: { owner: 'yuan', troops: 12500, defense: 3, farming: 4, trade: 4, isCapital: true },
     jinyang: { owner: 'yuan', troops: 8000, defense: 3, farming: 2, trade: 2, isCapital: false },
-    // Cao Cao (early Central Plains)
-    puyang: { owner: 'wei', troops: 9000, defense: 3, farming: 3, trade: 3, isCapital: true },
-    xuchang: { owner: 'wei', troops: 7500, defense: 3, farming: 3, trade: 3, isCapital: false },
-    // Liu Bei (underdog start in Qingzhou)
-    beihai: { owner: 'shu', troops: 8500, defense: 3, farming: 2, trade: 3, isCapital: true },
+    // Cao Cao (Coalition vanguard in Yuzhou)
+    xuchang: { owner: 'wei', troops: 10500, defense: 3, farming: 4, trade: 4, isCapital: true },
+    // Liu Bei (underdog start on the Yellow River border)
+    puyang: { owner: 'shu', troops: 9000, defense: 3, farming: 3, trade: 3, isCapital: true },
+    // Kong Rong (Confucian scholar-lord of Beihai)
+    beihai: { owner: 'kongrong', troops: 8000, defense: 3, farming: 3, trade: 4, drill: 68, isCapital: true },
+    // Tao Qian (Prosperous Xuzhou sanctuary)
+    xiapi: { owner: 'taoqian', troops: 9500, defense: 4, farming: 4, trade: 3, isCapital: true },
+    // Zhang Lu (Five Pecks of Rice Daoist sanctuary in Hanzhong)
+    hanzhong: { owner: 'zhanglu', troops: 8500, defense: 4, farming: 3, trade: 3, drill: 70, isCapital: true },
     // Sun Jian (Changsha & Chaisang)
     changsha: { owner: 'wu', troops: 10000, defense: 3, farming: 3, trade: 3, isCapital: true },
     chaisang: { owner: 'wu', troops: 7000, defense: 3, farming: 3, trade: 3, isCapital: false },
@@ -486,12 +531,10 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
     jiangzhou: { owner: 'liuzhang', troops: 7000, defense: 3, farming: 3, trade: 3, isCapital: false },
     yongan: { owner: 'liuzhang', troops: 5500, defense: 3, farming: 2, trade: 2, isCapital: false },
     // Neutral frontier commanderies
-    xiapi: { owner: 'neutral', troops: 5500, defense: 3, isCapital: false },
     jianye: { owner: 'neutral', troops: 6500, defense: 3, isCapital: false },
     wu: { owner: 'neutral', troops: 5500, defense: 2, isCapital: false },
     kuaiji: { owner: 'neutral', troops: 5000, defense: 2, isCapital: false },
     jianan: { owner: 'neutral', troops: 4500, defense: 2, isCapital: false },
-    hanzhong: { owner: 'neutral', troops: 6000, defense: 3, isCapital: false },
     shangyong: { owner: 'neutral', troops: 4500, defense: 2, isCapital: false },
     jianning: { owner: 'neutral', troops: 5500, defense: 2, isCapital: false },
   },
@@ -510,16 +553,26 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
     tianfeng: { faction: 'yuan', cityId: 'ye', status: 'active', level: 3, loyalty: 92 },
     zhanghe: { faction: 'yuan', cityId: 'jinyang', status: 'active', level: 2, loyalty: 88 },
     // Cao Cao
-    caocao: { faction: 'wei', cityId: 'puyang', status: 'active', level: 3, loyalty: 100 },
-    xiahoudun: { faction: 'wei', cityId: 'puyang', status: 'active', level: 3, loyalty: 98 },
-    caoren: { faction: 'wei', cityId: 'puyang', status: 'active', level: 2, loyalty: 98 },
+    caocao: { faction: 'wei', cityId: 'xuchang', status: 'active', level: 3, loyalty: 100 },
+    xiahoudun: { faction: 'wei', cityId: 'xuchang', status: 'active', level: 3, loyalty: 98 },
+    caoren: { faction: 'wei', cityId: 'xuchang', status: 'active', level: 2, loyalty: 98 },
     xiahouyuan: { faction: 'wei', cityId: 'xuchang', status: 'active', level: 2, loyalty: 98 },
     caohong: { faction: 'wei', cityId: 'xuchang', status: 'active', level: 2, loyalty: 96 },
-    yuejin: { faction: 'wei', cityId: 'puyang', status: 'active', level: 2, loyalty: 92 },
+    yuejin: { faction: 'wei', cityId: 'xuchang', status: 'active', level: 2, loyalty: 92 },
     // Liu Bei
-    liubei: { faction: 'shu', cityId: 'beihai', status: 'active', level: 3, loyalty: 100 },
-    guanyu: { faction: 'shu', cityId: 'beihai', status: 'active', level: 3, loyalty: 100 },
-    zhangfei: { faction: 'shu', cityId: 'beihai', status: 'active', level: 3, loyalty: 100 },
+    liubei: { faction: 'shu', cityId: 'puyang', status: 'active', level: 3, loyalty: 100 },
+    guanyu: { faction: 'shu', cityId: 'puyang', status: 'active', level: 3, loyalty: 100 },
+    zhangfei: { faction: 'shu', cityId: 'puyang', status: 'active', level: 3, loyalty: 100 },
+    // Kong Rong (Beihai)
+    kongrong: { faction: 'kongrong', cityId: 'beihai', status: 'active', level: 2, loyalty: 100 },
+    taishici: { faction: 'kongrong', cityId: 'beihai', status: 'active', level: 3, loyalty: 92 },
+    // Tao Qian (Xuzhou)
+    taoqian: { faction: 'taoqian', cityId: 'xiapi', status: 'active', level: 2, loyalty: 100 },
+    mizhu: { faction: 'taoqian', cityId: 'xiapi', status: 'active', level: 2, loyalty: 96 },
+    zangba: { faction: 'taoqian', cityId: 'xiapi', status: 'active', level: 2, loyalty: 86 },
+    // Zhang Lu (Hanzhong)
+    zhanglu: { faction: 'zhanglu', cityId: 'hanzhong', status: 'active', level: 2, loyalty: 100 },
+    yanpu: { faction: 'zhanglu', cityId: 'hanzhong', status: 'active', level: 2, loyalty: 96 },
     // Sun Jian
     sunjian: { faction: 'wu', cityId: 'changsha', status: 'active', level: 3, loyalty: 100 },
     sunce: { faction: 'wu', cityId: 'changsha', status: 'active', level: 2, loyalty: 100 },
@@ -544,7 +597,6 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
     liyan: { faction: 'liuzhang', cityId: 'yongan', status: 'active', level: 2, loyalty: 88 },
     huojun: { faction: 'liuzhang', cityId: 'jiange', status: 'active', level: 2, loyalty: 90 },
     // Local neutral defenders
-    zangba: { faction: 'neutral', cityId: 'xiapi', status: 'active', level: 2, loyalty: 80 },
     yanbaihu: { faction: 'neutral', cityId: 'wu', status: 'active', level: 1, loyalty: 80 },
     menghuo: { faction: 'neutral', cityId: 'jianning', status: 'active', level: 2, loyalty: 85 },
     // Famous wandering legends across China (ready to recruit!)
@@ -553,7 +605,6 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
     dianwei: { faction: 'neutral', cityId: 'puyang', status: 'wandering', level: 2, loyalty: 75 },
     xuchu: { faction: 'neutral', cityId: 'xuchang', status: 'wandering', level: 2, loyalty: 75 },
     zhouyu: { faction: 'neutral', cityId: 'lujiang', status: 'wandering', level: 2, loyalty: 75 },
-    taishici: { faction: 'neutral', cityId: 'beihai', status: 'wandering', level: 2, loyalty: 75 },
     zhoutai: { faction: 'neutral', cityId: 'jianye', status: 'wandering', level: 2, loyalty: 75 },
     ganning: { faction: 'neutral', cityId: 'jiangling', status: 'wandering', level: 2, loyalty: 75 },
     weiyan: { faction: 'neutral', cityId: 'changsha', status: 'wandering', level: 2, loyalty: 75 },
@@ -576,8 +627,8 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
     cityCountTarget: VICTORY_CITY_TARGET,
     objectiveCityIds: [],
     summary: {
-      en: `Hold ${VICTORY_CITY_TARGET} of 32 cities or outlast all 8 rival zhuhous to unify China.`,
-      zh: `据有 32 城中之 ${VICTORY_CITY_TARGET} 城，或平定其余八路诸侯即可一统天下。`,
+      en: `Hold ${VICTORY_CITY_TARGET} of 32 cities or outlast all 11 rival zhuhous to unify China.`,
+      zh: `据有 32 城中之 ${VICTORY_CITY_TARGET} 城，或平定其余十一路诸侯即可一统天下。`,
     },
   },
   features: {
@@ -590,8 +641,8 @@ export const COALITION_190_SCENARIO: ScenarioDefinition = {
   },
   reinforcementWaves: [],
   introChronicle: (faction) => ({
-    en: `190 AD (Chuping Year 1) — You arrive at the dawn of the Warlord Era! Pledging your 2026 foresight to ${faction.rulerName.en} of ${faction.name.en}, you enter the 9-zhuhou Coalition Against Dong Zhuo. Claim ${VICTORY_CITY_TARGET} commanderies to forge a new dynasty!`,
-    zh: `初平元年（190年）春——你穿越至群雄初起之世！携二十一世纪先知与格物奇技投效${faction.name.zh}${faction.rulerName.zh}，纵横讨董九路诸侯乱局。夺取 ${VICTORY_CITY_TARGET} 座城池即可再造华夏！`,
+    en: `190 AD (Chuping Year 1) — You arrive at the dawn of the Warlord Era! Pledging your 2026 foresight to ${faction.rulerName.en} of ${faction.name.en}, you enter the 12-zhuhou Coalition Against Dong Zhuo. Claim ${VICTORY_CITY_TARGET} commanderies to forge a new dynasty!`,
+    zh: `初平元年（190年）春——你穿越至群雄初起之世！携二十一世纪先知与格物奇技投效${faction.name.zh}${faction.rulerName.zh}，纵横讨董十二路诸侯乱局。夺取 ${VICTORY_CITY_TARGET} 座城池即可再造华夏！`,
   }),
   pickStoryEvent: pickCoalition190StoryEvent,
   resolveStoryEvent: resolveCoalition190StoryEvent,

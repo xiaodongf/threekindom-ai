@@ -22,7 +22,9 @@ function pickWarlords194StoryEvent(state: GameState): StoryEvent | null {
             ? 'tianfeng'
             : playerFaction === 'lubu'
               ? 'chengong'
-              : undefined,
+              : playerFaction === 'zhanglu'
+                ? 'yanpu'
+                : undefined,
       title: {
         en: 'The Emperor Flees East: Host the Son of Heaven! (奉天子以令不臣)',
         zh: '天子东归：奉天子以令不臣！',
@@ -169,6 +171,45 @@ function pickWarlords194StoryEvent(state: GameState): StoryEvent | null {
             desc: {
               en: '+350 Gold & +350 Food immediately.',
               zh: '即刻掠得金 350、粮 350。',
+            },
+          },
+        ],
+      };
+    }
+
+    if (playerFaction === 'zhanglu') {
+      return {
+        id: 'w194_imperial_seal',
+        kind: 'what_if',
+        heroId: 'yanpu',
+        title: {
+          en: 'The Jade Seal of Hanzhong: Crown King of Hanning? (汉宁王劝进)',
+          zh: '汉中得玉印：群臣劝进汉宁王！',
+        },
+        subtitle: {
+          en: 'Celestial Master’s Crossroads · Yan Pu’s Counsel',
+          zh: '五斗米道大计 · 阎圃谏言',
+        },
+        body: {
+          en: 'Devotees unearth an ancient jade seal in the Hanzhong mountains and urge Zhang Lu to proclaim himself King of Hanning! Strategist Yan Pu warns that premature kingship will draw northern warlords straight down the mountain passes.',
+          zh: '汉中百姓掘得古玉印，教众纷纷劝张鲁自立为「汉宁王」！谋士阎圃力谏：此时称王徒招中原强敌忌惮，不如兴办义舍、稳固天府门户！',
+        },
+        choices: [
+          {
+            id: 'w194_zhanglu_charity_houses',
+            label: { en: 'Heed Yan Pu & Expand Charity Granaries (-140 Gold)', zh: '纳阎圃之谏，广设义舍济民（耗 140 金）' },
+            desc: {
+              en: '+2,500 devoted militia & +14 Support at Hanzhong, +300 Food, Trust +14, Divergence +12%!',
+              zh: '汉中教众义兵 +2,500、民心 +14、军粮 +300、主公信任 +14、偏移 +12%！',
+            },
+            goldCost: 140,
+          },
+          {
+            id: 'w194_zhanglu_king_hanning',
+            label: { en: 'Proclaim the Kingdom of Hanning!', zh: '顺天应民，自立为汉宁王！' },
+            desc: {
+              en: '+3,200 zealous troops & +12 Drill at Hanzhong, +260 Gold, but neighbors grow wary (-20 relations).',
+              zh: '汉中增兵 3,200、练度 +12、金 +260，然四邻诸侯心生戒忌（关系 -20）。',
             },
           },
         ],
@@ -328,6 +369,54 @@ function resolveWarlords194StoryEvent(
       };
       break;
     }
+    case 'w194_zhanglu_charity_houses': {
+      const cost = Math.min(factions[player].gold, 140);
+      factions[player] = {
+        ...factions[player],
+        gold: factions[player].gold - cost,
+        food: factions[player].food + 300,
+      };
+      if (playerCap) {
+        cities[playerCap.id] = {
+          ...playerCap,
+          troops: playerCap.troops + 2500,
+          support: clamp(playerCap.support + 14, 0, 100),
+        };
+      }
+      chrono.trust = clamp(chrono.trust + 14, 0, 100);
+      chrono.divergence = clamp(chrono.divergence + 12, 0, 100);
+      logText = {
+        en: 'Zhang Lu heeded Yan Pu and opened roadside Charity Houses across Hanzhong (+2,500 militia, +14 Support, +300 Food)!',
+        zh: '张鲁依阎圃之策广设义舍，汉中百姓归心（义兵 +2,500、民心 +14、军粮 +300）！',
+      };
+      break;
+    }
+    case 'w194_zhanglu_king_hanning': {
+      factions[player] = { ...factions[player], gold: factions[player].gold + 260 };
+      if (playerCap) {
+        cities[playerCap.id] = {
+          ...playerCap,
+          troops: playerCap.troops + 3200,
+          drill: clamp(playerCap.drill + 12, 0, 100),
+        };
+      }
+      for (const [k, rel] of Object.entries(diplomacy)) {
+        if (rel.factions.includes('zhanglu')) {
+          const nextScore = clamp(rel.score - 20, -100, 100);
+          diplomacy[k] = {
+            ...rel,
+            score: nextScore,
+            status: nextScore <= -45 ? 'war' : nextScore <= -15 ? 'hostile' : rel.status,
+          };
+        }
+      }
+      chrono.divergence = clamp(chrono.divergence + 14, 0, 100);
+      logText = {
+        en: 'Zhang Lu proclaimed the Kingdom of Hanning (+3,200 troops, +12 Drill, +260 Gold), alarming neighboring warlords (-20 relations)!',
+        zh: '张鲁自立为汉宁王（增兵 3,200、练度 +12、金 +260），四邻诸侯心生忌惮（关系 -20）！',
+      };
+      break;
+    }
     default:
       return null;
   }
@@ -361,16 +450,16 @@ export const WARLORDS_194_SCENARIO: ScenarioDefinition = {
     zh: '194 · 群雄割据',
   },
   subtitle: {
-    en: 'Early Stage · 9 Joinable Zhuhous · Independent Lü Bu, Little Conqueror Sun Ce, Yuan Shao, Cao Cao, Liu Bei & more!',
-    zh: '汉末群雄 · 九路诸侯争锋 · 飞将吕布自立、小霸王孙策平江东、袁曹刘表马腾共逐中原！',
+    en: 'Early Stage · 10 Joinable Zhuhous · Independent Lü Bu, Little Conqueror Sun Ce, Celestial Master Zhang Lu, Yuan Shao, Cao Cao, Liu Bei & more!',
+    zh: '汉末群雄 · 十路诸侯争锋 · 飞将吕布自立、小霸王孙策平江东、汉中张鲁五斗米道、袁曹刘表马腾共逐中原！',
   },
   eraLabel: {
     en: '194 AD · Xingping Year 1 · Age of Warlords',
     zh: '兴平元年 · 公元 194 年 · 群雄割据',
   },
   briefing: {
-    en: `Dong Zhuo is dead and the empire has shattered into nine ambitious domains! Pledge to independent Lü Bu in Puyang, Little Conqueror Sun Ce in Jiangdong, dominant Yuan Shao in Hebei, rising Cao Cao in Xuchang, Liu Bei in Xuzhou, or regional powers Liu Biao, Yuan Shu, Ma Teng, and Liu Zhang. Hold ${VICTORY_CITY_TARGET} cities to unify China.`,
-    zh: `董卓伏诛，大汉彻底裂为群雄割据之局！九路诸侯任君择主：可佐濮阳自立的飞将吕布、横扫江东的小霸王孙策、四世三公袁绍、雄图初显的曹操、入主徐州的刘备，以及刘表、袁术、马腾、刘璋！夺取 ${VICTORY_CITY_TARGET} 城即可一统天下。`,
+    en: `Dong Zhuo is dead and the empire has shattered into ten ambitious domains! Pledge to independent Lü Bu in Puyang, Little Conqueror Sun Ce in Jiangdong, Celestial Master Zhang Lu in Hanzhong, dominant Yuan Shao in Hebei, rising Cao Cao in Xuchang, Liu Bei in Xuzhou, or regional powers Liu Biao, Yuan Shu, Ma Teng, and Liu Zhang. Hold ${VICTORY_CITY_TARGET} cities to unify China.`,
+    zh: `董卓伏诛，大汉彻底裂为群雄割据之局！十路诸侯任君择主：可佐濮阳自立的飞将吕布、横扫江东的小霸王孙策、据守汉中兴办义舍的张鲁、四世三公袁绍、雄图初显的曹操、入主徐州的刘备，以及刘表、袁术、马腾、刘璋！夺取 ${VICTORY_CITY_TARGET} 城即可一统天下。`,
   },
   historicalOutcome: {
     en: 'Historically, Cao Cao eliminated Lü Bu and Yuan Shu, defeated Yuan Shao at Guandu, and united the north while Sun Quan and Liu Bei forged the southern balance.',
@@ -378,13 +467,24 @@ export const WARLORDS_194_SCENARIO: ScenarioDefinition = {
   },
   estimatedMinutes: [180, 360],
   recommendedPlayers: {
-    en: '1–9 Players · Early Grand Campaign',
-    zh: '单人 / 多人联机 · 群雄全图长局',
+    en: '1–10 Players · Early Grand Campaign',
+    zh: '单人 / 多人联机 · 十路群雄全图长局',
   },
   startYear: 194,
   startSeason: 'spring',
   turnUnit: 'season',
-  playableFactions: ['yuan', 'wei', 'lubu', 'shu', 'wu', 'liubiao', 'yuanshu', 'mateng', 'liuzhang'],
+  playableFactions: [
+    'yuan',
+    'wei',
+    'lubu',
+    'shu',
+    'wu',
+    'liubiao',
+    'yuanshu',
+    'mateng',
+    'liuzhang',
+    'zhanglu',
+  ],
   activeCityIds: null,
   coverRulerIds: {
     yuan: 'yuanshao',
@@ -396,6 +496,7 @@ export const WARLORDS_194_SCENARIO: ScenarioDefinition = {
     yuanshu: 'yuanshu',
     mateng: 'mateng',
     liuzhang: 'liuzhang',
+    zhanglu: 'zhanglu',
   },
   factionOverrides: {
     wei: {
@@ -465,12 +566,13 @@ export const WARLORDS_194_SCENARIO: ScenarioDefinition = {
     jiange: { owner: 'liuzhang', troops: 6500, defense: 5, farming: 1, trade: 1, isCapital: false },
     jiangzhou: { owner: 'liuzhang', troops: 7000, defense: 3, farming: 3, trade: 3, isCapital: false },
     yongan: { owner: 'liuzhang', troops: 5500, defense: 3, farming: 2, trade: 2, isCapital: false },
+    // Zhang Lu (Hanzhong & Eastern Commanderies)
+    hanzhong: { owner: 'zhanglu', troops: 9500, defense: 4, farming: 3, trade: 3, drill: 72, isCapital: true },
+    shangyong: { owner: 'zhanglu', troops: 6000, defense: 3, farming: 2, trade: 2, isCapital: false },
     // Neutral imperial west & borderlands
     changan: { owner: 'neutral', troops: 7000, defense: 4, isCapital: false },
     tongguan: { owner: 'neutral', troops: 5000, defense: 4, isCapital: false },
     chencang: { owner: 'neutral', troops: 5000, defense: 3, isCapital: false },
-    hanzhong: { owner: 'neutral', troops: 6000, defense: 4, isCapital: false },
-    shangyong: { owner: 'neutral', troops: 4500, defense: 3, isCapital: false },
     jianning: { owner: 'neutral', troops: 5500, defense: 2, isCapital: false },
     jianan: { owner: 'neutral', troops: 5000, defense: 2, isCapital: false },
   },
@@ -500,11 +602,12 @@ export const WARLORDS_194_SCENARIO: ScenarioDefinition = {
     chengong: { faction: 'lubu', cityId: 'puyang', status: 'active', level: 3, loyalty: 92 },
     gaoshun: { faction: 'lubu', cityId: 'puyang', status: 'active', level: 3, loyalty: 98 },
     zangba: { faction: 'lubu', cityId: 'puyang', status: 'active', level: 2, loyalty: 86 },
-    // Liu Bei (Xuzhou)
+    // Liu Bei (Xuzhou — Tao Qian’s legacy & Mi Zhu’s backing)
     liubei: { faction: 'shu', cityId: 'xiapi', status: 'active', level: 3, loyalty: 100 },
     guanyu: { faction: 'shu', cityId: 'xiapi', status: 'active', level: 4, loyalty: 100 },
     zhangfei: { faction: 'shu', cityId: 'xiapi', status: 'active', level: 3, loyalty: 100 },
     zhaoyun: { faction: 'shu', cityId: 'xiapi', status: 'active', level: 3, loyalty: 96 },
+    mizhu: { faction: 'shu', cityId: 'xiapi', status: 'active', level: 2, loyalty: 96 },
     liaohua: { faction: 'shu', cityId: 'xiapi', status: 'active', level: 2, loyalty: 92 },
     // Sun Ce (Jiangdong)
     sunce: { faction: 'wu', cityId: 'jianye', status: 'active', level: 4, loyalty: 100 },
@@ -535,6 +638,9 @@ export const WARLORDS_194_SCENARIO: ScenarioDefinition = {
     fazheng: { faction: 'liuzhang', cityId: 'chengdu', status: 'active', level: 2, loyalty: 82 },
     liyan: { faction: 'liuzhang', cityId: 'yongan', status: 'active', level: 2, loyalty: 88 },
     huojun: { faction: 'liuzhang', cityId: 'jiange', status: 'active', level: 2, loyalty: 90 },
+    // Zhang Lu (Hanzhong)
+    zhanglu: { faction: 'zhanglu', cityId: 'hanzhong', status: 'active', level: 3, loyalty: 100 },
+    yanpu: { faction: 'zhanglu', cityId: 'hanzhong', status: 'active', level: 2, loyalty: 96 },
     // Neutral defenders
     menghuo: { faction: 'neutral', cityId: 'jianning', status: 'active', level: 2, loyalty: 85 },
     yanbaihu: { faction: 'neutral', cityId: 'jianan', status: 'active', level: 2, loyalty: 80 },
@@ -562,14 +668,15 @@ export const WARLORDS_194_SCENARIO: ScenarioDefinition = {
     'wei-yuan': { score: 20, status: 'truce', truceTurnsLeft: 2 },
     'yuan-yuanshu': { score: -55, status: 'war', truceTurnsLeft: 0 },
     'shu-wei': { score: -35, status: 'hostile', truceTurnsLeft: 0 },
+    'liuzhang-zhanglu': { score: -65, status: 'war', truceTurnsLeft: 0 },
   },
   victory: {
     maxTurns: null,
     cityCountTarget: VICTORY_CITY_TARGET,
     objectiveCityIds: [],
     summary: {
-      en: `Hold ${VICTORY_CITY_TARGET} of 32 cities or eliminate all 8 rival zhuhous to unify China.`,
-      zh: `据有 32 城中之 ${VICTORY_CITY_TARGET} 城，或覆灭其余八路诸侯即可一统天下。`,
+      en: `Hold ${VICTORY_CITY_TARGET} of 32 cities or eliminate all 9 rival zhuhous to unify China.`,
+      zh: `据有 32 城中之 ${VICTORY_CITY_TARGET} 城，或覆灭其余九路诸侯即可一统天下。`,
     },
   },
   features: {
@@ -582,8 +689,8 @@ export const WARLORDS_194_SCENARIO: ScenarioDefinition = {
   },
   reinforcementWaves: [],
   introChronicle: (faction) => ({
-    en: `194 AD (Xingping Year 1) — The Age of Warlords erupts! Advising ${faction.rulerName.en} of ${faction.name.en} among 9 rival zhuhous, you vow to reshape history and unite ${VICTORY_CITY_TARGET} commanderies under one banner!`,
-    zh: `兴平元年（194年）春——群雄割据大幕拉开！你投效${faction.name.zh}${faction.rulerName.zh}，置身九路诸侯角逐中原之乱世，誓夺 ${VICTORY_CITY_TARGET} 城一统天下！`,
+    en: `194 AD (Xingping Year 1) — The Age of Warlords erupts! Advising ${faction.rulerName.en} of ${faction.name.en} among 10 rival zhuhous, you vow to reshape history and unite ${VICTORY_CITY_TARGET} commanderies under one banner!`,
+    zh: `兴平元年（194年）春——群雄割据大幕拉开！你投效${faction.name.zh}${faction.rulerName.zh}，置身十路诸侯角逐中原之乱世，誓夺 ${VICTORY_CITY_TARGET} 城一统天下！`,
   }),
   pickStoryEvent: pickWarlords194StoryEvent,
   resolveStoryEvent: resolveWarlords194StoryEvent,

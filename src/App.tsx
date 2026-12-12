@@ -1932,37 +1932,11 @@ export default function App() {
     const livingRivals = getActiveFactionIds(gameState).filter(
       (fid) => fid !== gameState.playerFaction && !gameState.factions[fid].isEliminated
     );
-    // When >3 rivals are active (e.g. 9-zhuhou early eras), prioritize full LLM turns for the top 3
-    // bordering / largest rivals and run distant minor warlords via fast heuristic so turns stay crisp.
-    const playerCityIds = new Set(
-      Object.values(gameState.cities)
-        .filter((c) => c.owner === gameState.playerFaction)
-        .map((c) => c.id)
-    );
-    const llmPrioritySet = new Set<PlayableFactionId>(
-      livingRivals.length <= 3
-        ? livingRivals
-        : [...livingRivals]
-            .sort((a, b) => {
-              const aCities = Object.values(gameState.cities).filter((c) => c.owner === a);
-              const bCities = Object.values(gameState.cities).filter((c) => c.owner === b);
-              const aBorders = aCities.some((c) => c.neighbors.some((n) => playerCityIds.has(n)))
-                ? 1
-                : 0;
-              const bBorders = bCities.some((c) => c.neighbors.some((n) => playerCityIds.has(n)))
-                ? 1
-                : 0;
-              if (bBorders !== aBorders) return bBorders - aBorders;
-              return bCities.length - aCities.length;
-            })
-            .slice(0, 3)
-    );
     const rivalOrders: RivalOrder[] = [];
     for (const fid of livingRivals) {
       const held = Object.values(gameState.cities).filter((c) => c.owner === fid).length;
-      const useLlmPrimary = llmPrioritySet.has(fid);
       for (let n = 0; n < rivalOrdersForRealmSize(held); n++) {
-        rivalOrders.push({ faction: fid, byStaff: !useLlmPrimary || n > 0 });
+        rivalOrders.push({ faction: fid, byStaff: n > 0 });
       }
     }
     await runEndTurnPipeline(gameState, rivalOrders, []);

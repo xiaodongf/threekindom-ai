@@ -293,17 +293,17 @@ describe('Focused Theater Mini-Campaigns (Xiangfan 219 AD & Red Cliffs 208 AD)',
 });
 
 describe('Early-Stage Playable Zhuhous (190 AD Coalition, 194 AD Warlords, 200 AD Guandu)', () => {
-  it('initializes Coalition Against Dong Zhuo (190 AD) with 9 joinable zhuhous, 36 pairwise diplomacy entries, and isolated early heroes', () => {
+  it('initializes Coalition Against Dong Zhuo (190 AD) with 12 joinable zhuhous, 66 pairwise diplomacy entries, and isolated early heroes', () => {
     const def = getScenarioDefinition('coalition_190');
-    expect(def.playableFactions).toHaveLength(9);
+    expect(def.playableFactions).toHaveLength(12);
 
     for (const fid of def.playableFactions) {
       const state = createNewGame(fid, undefined, { scenarioId: 'coalition_190' });
       expect(state.year).toBe(190);
       expect(getActiveFactionIds(state)).toEqual(def.playableFactions);
       expect(Object.keys(state.cities)).toHaveLength(32);
-      // 9 choose 2 = 36 pairwise diplomacy entries
-      expect(Object.keys(state.diplomacy)).toHaveLength(36);
+      // 12 choose 2 = 66 pairwise diplomacy entries
+      expect(Object.keys(state.diplomacy)).toHaveLength(66);
       const owned = Object.values(state.cities).filter((c) => c.owner === fid);
       expect(owned.length, `${fid} should start with at least 1 city`).toBeGreaterThanOrEqual(1);
       const heroes = Object.values(state.generals).filter(
@@ -312,23 +312,38 @@ describe('Early-Stage Playable Zhuhous (190 AD Coalition, 194 AD Warlords, 200 A
       expect(heroes.length, `${fid} should start with at least 2 active officers`).toBeGreaterThanOrEqual(2);
     }
 
-    // Verify early-era figures are in 190 AD, and never leak into 214 AD Grand Campaign
+    // Verify early-era figures & new 190 AD zhuhous (Zhang Lu, Tao Qian, Kong Rong)
     const dongState = createNewGame('dong', undefined, { scenarioId: 'coalition_190' });
     expect(dongState.generals.dongzhuo?.faction).toBe('dong');
     expect(dongState.generals.lubu?.faction).toBe('dong');
     expect(dongState.generals.sunjian?.faction).toBe('wu');
     expect(dongState.factions.wu.rulerName.en).toBe('Sun Jian');
+    expect(dongState.cities.hanzhong.owner).toBe('zhanglu');
+    expect(dongState.generals.zhanglu?.faction).toBe('zhanglu');
+    expect(dongState.generals.yanpu?.faction).toBe('zhanglu');
+    expect(dongState.cities.xiapi.owner).toBe('taoqian');
+    expect(dongState.generals.taoqian?.faction).toBe('taoqian');
+    expect(dongState.generals.mizhu?.faction).toBe('taoqian');
+    expect(dongState.cities.beihai.owner).toBe('kongrong');
+    expect(dongState.generals.kongrong?.faction).toBe('kongrong');
+    expect(dongState.generals.taishici?.faction).toBe('kongrong');
 
     const grand214 = createNewGame('wei');
     expect(grand214.generals.dongzhuo).toBeUndefined();
     expect(grand214.generals.yuanshao).toBeUndefined();
     expect(grand214.generals.sunjian).toBeUndefined();
+    expect(grand214.generals.zhanglu).toBeUndefined();
+    expect(grand214.generals.taoqian).toBeUndefined();
+    expect(grand214.generals.kongrong).toBeUndefined();
     expect(getActiveFactionIds(grand214)).toEqual(['wei', 'shu', 'wu']);
   });
 
-  it('initializes Age of Warlords (194 AD) with independent Lü Bu, Sun Ce, and saves/hydrates every early zhuhou cleanly', () => {
+  it('initializes Age of Warlords (194 AD) with 10 zhuhous including Lü Bu, Sun Ce, and Zhang Lu, and saves/hydrates cleanly', () => {
     const lubuState = createNewGame('lubu', undefined, { scenarioId: 'warlords_194' });
     expect(lubuState.year).toBe(194);
+    expect(getActiveFactionIds(lubuState)).toHaveLength(10);
+    // 10 choose 2 = 45 pairwise diplomacy entries
+    expect(Object.keys(lubuState.diplomacy)).toHaveLength(45);
     expect(lubuState.factions.lubu.bannerChar).toBe('吕');
     expect(lubuState.cities.puyang.owner).toBe('lubu');
     expect(lubuState.generals.lubu?.faction).toBe('lubu');
@@ -336,6 +351,11 @@ describe('Early-Stage Playable Zhuhous (190 AD Coalition, 194 AD Warlords, 200 A
     expect(lubuState.generals.gaoshun?.faction).toBe('lubu');
     expect(lubuState.factions.wu.rulerName.en).toBe('Sun Ce');
     expect(lubuState.generals.sunce?.faction).toBe('wu');
+    expect(lubuState.cities.hanzhong.owner).toBe('zhanglu');
+    expect(lubuState.cities.shangyong.owner).toBe('zhanglu');
+    expect(lubuState.generals.zhanglu?.faction).toBe('zhanglu');
+    expect(lubuState.generals.yanpu?.faction).toBe('zhanglu');
+    expect(lubuState.generals.mizhu?.faction).toBe('shu');
 
     // Verify faction trait modifiers fire on early zhuhous
     expect(canLaunchRiverStrike(lubuState, 'liubiao')).toBe(true);
@@ -357,18 +377,29 @@ describe('Early-Stage Playable Zhuhous (190 AD Coalition, 194 AD Warlords, 200 A
     const afterSeason = advanceSeason(highDiv, NO_RANDOM_EVENTS);
     expect(afterSeason.chrono.coalitionActive).toBe(true);
 
-    // Save/hydrate round-trip for Lü Bu in 194 AD
-    const env = buildSaveEnvelope('slot-2', lubuState, {
-      selectedCityId: 'puyang',
+    // Save/hydrate round-trip for Zhang Lu in 194 AD (including Turn 4 Hanning King event)
+    let zhangluState = createNewGame('zhanglu', undefined, { scenarioId: 'warlords_194' });
+    const env = buildSaveEnvelope('slot-2', zhangluState, {
+      selectedCityId: 'hanzhong',
       activeTab: 'city',
       sheetOpen: true,
     });
-    expect(env.summary.playerFaction).toBe('lubu');
+    expect(env.summary.playerFaction).toBe('zhanglu');
     expect(env.summary.scenarioId).toBe('warlords_194');
     const hydrated = validateAndHydrateSave(JSON.parse(JSON.stringify(env)));
-    expect(hydrated.state.playerFaction).toBe('lubu');
-    expect(getActiveFactionIds(hydrated.state)).toHaveLength(9);
-    expect(hydrated.state.generals.gaoshun?.faction).toBe('lubu');
+    expect(hydrated.state.playerFaction).toBe('zhanglu');
+    expect(getActiveFactionIds(hydrated.state)).toHaveLength(10);
+    expect(hydrated.state.generals.yanpu?.faction).toBe('zhanglu');
+
+    // Verify Zhang Lu's Turn 4 Hanning King / Charity Houses story event fires cleanly
+    zhangluState = { ...zhangluState, turn: 3 };
+    zhangluState = advanceSeason(zhangluState, NO_RANDOM_EVENTS);
+    expect(zhangluState.activeEvent?.id).toBe('w194_imperial_seal');
+    expect(zhangluState.activeEvent?.choices.some((c) => c.id === 'w194_zhanglu_charity_houses')).toBe(
+      true
+    );
+    zhangluState = resolveStoryEventChoice(zhangluState, 'w194_zhanglu_charity_houses');
+    expect(zhangluState.activeEvent).toBeNull();
   });
 
   it('runs Battle of Guandu (200 AD) theater with Yuan Shao, Cao Cao, and Liu Bei, Wuchao event, and heuristic AI', () => {

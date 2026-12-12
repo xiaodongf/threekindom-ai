@@ -105,6 +105,9 @@ const FACTION_TEXT_CLASS: Record<FactionId, string> = {
   yuanshu: 'text-lime-300',
   mateng: 'text-orange-300',
   liuzhang: 'text-indigo-300',
+  zhanglu: 'text-yellow-300',
+  taoqian: 'text-orange-200',
+  kongrong: 'text-cyan-300',
   neutral: 'text-slate-300',
 };
 

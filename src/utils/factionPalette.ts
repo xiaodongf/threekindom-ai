@@ -18,6 +18,9 @@ export const FACTION_CLOTH: Record<FactionId, { cloth: string; trim: string; gly
   yuanshu: { cloth: '#617023', trim: '#efe092', glyph: '术' },
   mateng: { cloth: '#9e4f1c', trim: '#f0cb82', glyph: '马' },
   liuzhang: { cloth: '#3c457d', trim: '#e2cd88', glyph: '璋' },
+  zhanglu: { cloth: '#8f7724', trim: '#f6e7a8', glyph: '鲁' },
+  taoqian: { cloth: '#7d402c', trim: '#f0ccaa', glyph: '陶' },
+  kongrong: { cloth: '#246278', trim: '#e5e0a8', glyph: '孔' },
   neutral: { cloth: '#635c51', trim: '#d8bc74', glyph: '汉' },
 };
 
@@ -33,6 +36,9 @@ export const FACTION_PIGMENT: Record<FactionId, number> = {
   yuanshu: 0x7d8f32,
   mateng: 0xc96c2b,
   liuzhang: 0x525c9e,
+  zhanglu: 0xb89c3a,
+  taoqian: 0xa35b43,
+  kongrong: 0x36829c,
 };
 
 export interface FactionUiVisuals {
@@ -180,6 +186,45 @@ export const FACTION_UI: Record<FactionId, FactionUiVisuals> = {
     moteGlow: '0 0 6px rgba(102, 114, 196, 0.68)',
     moteDy: -34,
   },
+  zhanglu: {
+    fill: '#b89c3a',
+    roofLight: '#d4b959',
+    roofDark: '#705c1b',
+    stroke: '#f0e0a1',
+    badge: '鲁',
+    rim: '#e3cf81',
+    plinth: '#8f7724',
+    ringClass: 'border-[#b89c3a] ring-[#b89c3a]/30',
+    moteColor: 'rgba(248, 236, 178, 0.82)',
+    moteGlow: '0 0 7px rgba(212, 185, 89, 0.7)',
+    moteDy: -38,
+  },
+  taoqian: {
+    fill: '#a35b43',
+    roofLight: '#c27961',
+    roofDark: '#633222',
+    stroke: '#ebbaa9',
+    badge: '陶',
+    rim: '#dba08c',
+    plinth: '#7d402c',
+    ringClass: 'border-[#a35b43] ring-[#a35b43]/30',
+    moteColor: 'rgba(245, 200, 182, 0.8)',
+    moteGlow: '0 0 6px rgba(186, 108, 82, 0.68)',
+    moteDy: -34,
+  },
+  kongrong: {
+    fill: '#36829c',
+    roofLight: '#56a1ba',
+    roofDark: '#1e4f61',
+    stroke: '#a9dce8',
+    badge: '孔',
+    rim: '#82c5d9',
+    plinth: '#246278',
+    ringClass: 'border-[#36829c] ring-[#36829c]/30',
+    moteColor: 'rgba(182, 232, 245, 0.82)',
+    moteGlow: '0 0 7px rgba(72, 162, 192, 0.7)',
+    moteDy: -36,
+  },
   neutral: {
     fill: '#968a73',
     roofLight: '#c9bda2',
@@ -206,4 +251,7 @@ export const FACTION_COVER_ART: Record<PlayableFactionId, string> = {
   yuanshu: '/art/bg_wei.jpg',
   mateng: '/art/bg_mountain_pass.jpg',
   liuzhang: '/art/bg_shu.jpg',
+  zhanglu: '/art/bg_mountain_pass.jpg',
+  taoqian: '/art/bg_wei.jpg',
+  kongrong: '/art/bg_yangtze_river.jpg',
 };

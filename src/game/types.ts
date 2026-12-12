@@ -15,7 +15,10 @@ export type PlayableFactionId =
   | 'liubiao'
   | 'yuanshu'
   | 'mateng'
-  | 'liuzhang';
+  | 'liuzhang'
+  | 'zhanglu'
+  | 'taoqian'
+  | 'kongrong';
 export type FactionId = PlayableFactionId | 'neutral';
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';

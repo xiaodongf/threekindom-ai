@@ -30,8 +30,8 @@ export interface CityRing {
 
 /** Realm colours as mineral pigments, shared with the other 3D scenes. */
 export { FACTION_PIGMENT };
-/** Fixed-size shader palette capacity (`neutral` + up to 11 playable zhuhous). */
-const MAX_SHADER_FACTIONS = 12;
+/** Fixed-size shader palette capacity (`neutral` + up to 15 playable zhuhous). */
+const MAX_SHADER_FACTIONS = 16;
 const SHADER_FACTION_ORDER: readonly FactionId[] = ['neutral', ...ALL_PLAYABLE_FACTIONS];
 /** The shader knows each realm by this number; index 0 is unclaimed ground. */
 export const FACTION_INDEX: Record<FactionId, number> = Object.fromEntries(

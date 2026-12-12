@@ -54,6 +54,18 @@ const RULER_PERSONAS: Record<PlayableFactionId, { en: string; zh: string }> = {
     en: 'Liu Yan / Liu Zhang (刘焉/刘璋): Protective Han-clan rulers of mountainous Yizhou. Guarded, defensive, deeply attached to Shu’s prosperity and wary of ambitious outsiders.',
     zh: '益州刘氏（刘焉/刘璋）：据守天府之国的巴蜀牧守。性格谨慎守成、重安民固关，对外来强敌深怀戒意。',
   },
+  zhanglu: {
+    en: 'Zhang Lu (张鲁): Celestial Master of the Five Pecks of Rice Daoist state in Hanzhong. Mystical, benevolent toward commoners through Charity Houses, fiercely protective of Hanzhong’s mountain passes and hostile to Yizhou rivals.',
+    zh: '张鲁：据守汉中的五斗米道师君。崇尚政教合一、广设义舍济民，言谈玄远温厚却严防巴蜀与关中强敌觊觎汉中。',
+  },
+  taoqian: {
+    en: 'Tao Qian (陶谦): Venerable elder Governor of wealthy Xuzhou. Gracious, humane, devoted to sheltering refugees and preserving Xuzhou’s peace, eager to befriend honorable allies against aggressive northern warlords.',
+    zh: '陶谦：宽厚爱民的徐州老刺史。慈祥仁善、广纳中原流民，最重保全徐州百姓安宁，期盼结交仁义盟友共御强暴。',
+  },
+  kongrong: {
+    en: 'Kong Rong (孔融): Distinguished 20th-generation descendant of Confucius and Chancellor of Beihai. Eloquent, witty, upright, champions Han righteousness and classical scholarship while scorning ruthless tyrants.',
+    zh: '孔融：孔子二十世孙、名满海内的北海太守。辞锋犀利、重礼义风骨，常引经据典评点天下，鄙夷奸雄暴虐而倾慕贤才。',
+  },
 };
 
 export function summarizeGameStateForAI(state: GameState, lang: Language): string {

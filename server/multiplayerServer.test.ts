@@ -538,7 +538,7 @@ describe('Network Multi-User SQLite Server (Auth, Solo Cloud Saves & Shared Room
     }
   });
 
-  it('supports 9-zhuhou early-stage multiplayer rooms (Warlords 194 AD) with Lü Bu & Yuan Shao seats', async () => {
+  it('supports 10-zhuhou early-stage multiplayer rooms (Warlords 194 AD) with Lü Bu, Yuan Shao, and Zhang Lu seats', async () => {
     const regLubu = await api<{ sessionToken: string }>('/api/auth/register', {
       method: 'POST',
       body: { username: 'lubu_194', password: 'fengxian', displayName: 'Flying General' },
@@ -561,7 +561,8 @@ describe('Network Multi-User SQLite Server (Auth, Solo Cloud Saves & Shared Room
     });
     expect(created.status).toBe(200);
     const code = created.data.room.code;
-    expect(Object.keys(created.data.room.seats)).toHaveLength(9);
+    expect(Object.keys(created.data.room.seats)).toHaveLength(10);
+    expect(created.data.room.seats.zhanglu).toBeDefined();
     expect(created.data.room.seats.lubu.seatType).toBe('human');
     expect(created.data.room.seats.lubu.userId).toBeTruthy();
 
