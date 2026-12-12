@@ -8,9 +8,16 @@ import {
   YANGTZE_PORT_IDS,
   isWithinRiverStrike,
   ordersForRealmSize,
-  createInitialGenerals,
   getDiplomacyKey,
 } from './data.js';
+import {
+  CLASSIC_THREE_FACTIONS,
+  getActiveFactionIds,
+  getFactionModifiers,
+  getFactionOrCatalog,
+  getRivalFactionIds,
+} from './factions.js';
+import { createMasterHeroCatalog } from './heroes.js';
 import {
   ASPECT_MAX_LEVEL,
   DRILL_HELD_GAIN,
@@ -193,7 +200,13 @@ export function createDefaultPlayerProfile(avatar: 'male' | 'female' = 'male', n
   };
 }
 
-export function createDefaultChronoState(): ChronoState {
+export function createDefaultChronoState(
+  activeFactions: readonly PlayableFactionId[] = CLASSIC_THREE_FACTIONS
+): ChronoState {
+  const rivalTechs = {} as Record<PlayableFactionId, TechId[]>;
+  for (const fid of activeFactions) {
+    rivalTechs[fid] = [];
+  }
   return {
     trust: 55,
     suspicion: 12,
@@ -202,7 +215,7 @@ export function createDefaultChronoState(): ChronoState {
     techFrozenTurns: 0,
     coalitionActive: false,
     unlockedTechs: [],
-    rivalTechs: { wei: [], shu: [], wu: [] },
+    rivalTechs,
     pendingTechCopies: [],
     triggeredEventIds: [],
   };
@@ -246,7 +259,7 @@ export function createNewGame(
     options?.startingTechs
   );
   const chrono: ChronoState = {
-    ...createDefaultChronoState(),
+    ...createDefaultChronoState(scenario.playableFactions),
     unlockedTechs: startingTechs,
   };
   const chosenTechNames = startingTechs
@@ -310,37 +323,22 @@ export function createMultiplayerGame(opts: {
   const orderedHumans = turnOrder.filter((f) => opts.humanFactions.includes(f));
   const firstActive: PlayableFactionId = orderedHumans[0] ?? turnOrder[0] ?? 'shu';
 
-  const fullProfiles: Record<PlayableFactionId, PlayerProfile> = {
-    wei: opts.factionProfiles.wei ?? createDefaultPlayerProfile('male', 'Wei Strategist'),
-    shu: opts.factionProfiles.shu ?? createDefaultPlayerProfile('male', 'Shu Strategist'),
-    wu: opts.factionProfiles.wu ?? createDefaultPlayerProfile('female', 'Wu Strategist'),
-  };
-  const factionChronos: Record<PlayableFactionId, ChronoState> = {
-    wei: {
-      ...createDefaultChronoState(),
+  const fullProfiles = {} as Record<PlayableFactionId, PlayerProfile>;
+  const factionChronos = {} as Record<PlayableFactionId, ChronoState>;
+  for (const fid of turnOrder) {
+    const meta = getFactionOrCatalog(undefined, fid);
+    fullProfiles[fid] =
+      opts.factionProfiles[fid] ??
+      createDefaultPlayerProfile(fid === 'wu' ? 'female' : 'male', `${meta.shortName.en} Strategist`);
+    factionChronos[fid] = {
+      ...createDefaultChronoState(turnOrder),
       unlockedTechs: resolveStartingLoadoutTechs(
         scenario.features.startingLoadoutChoices,
         scenario.features.startingLoadoutPickCount,
-        opts.startingTechs?.wei
+        opts.startingTechs?.[fid]
       ),
-    },
-    shu: {
-      ...createDefaultChronoState(),
-      unlockedTechs: resolveStartingLoadoutTechs(
-        scenario.features.startingLoadoutChoices,
-        scenario.features.startingLoadoutPickCount,
-        opts.startingTechs?.shu
-      ),
-    },
-    wu: {
-      ...createDefaultChronoState(),
-      unlockedTechs: resolveStartingLoadoutTechs(
-        scenario.features.startingLoadoutChoices,
-        scenario.features.startingLoadoutPickCount,
-        opts.startingTechs?.wu
-      ),
-    },
-  };
+    };
+  }
 
   const base = createNewGame(firstActive, fullProfiles[firstActive], {
     scenarioId: scenario.id,
@@ -391,23 +389,25 @@ export function syncMultiplayerActiveFaction(state: GameState): GameState {
   if (!state.multiplayer) return state;
   const active = state.multiplayer.activeFaction;
   const prevChronos = state.multiplayer.factionChronos;
-  const sharedDivergence = Math.max(
-    state.chrono.divergence,
-    prevChronos.wei.divergence,
-    prevChronos.shu.divergence,
-    prevChronos.wu.divergence
-  );
-  const nextChronos: Record<PlayableFactionId, ChronoState> = {
-    wei: { ...prevChronos.wei, divergence: sharedDivergence },
-    shu: { ...prevChronos.shu, divergence: sharedDivergence },
-    wu: { ...prevChronos.wu, divergence: sharedDivergence },
-  };
+  const activeFactions = getActiveFactionIds(state);
+  let sharedDivergence = state.chrono.divergence;
+  for (const fid of activeFactions) {
+    const c = prevChronos[fid];
+    if (c && c.divergence > sharedDivergence) {
+      sharedDivergence = c.divergence;
+    }
+  }
+  const nextChronos = {} as Record<PlayableFactionId, ChronoState>;
+  for (const fid of activeFactions) {
+    const base = prevChronos[fid] ?? createDefaultChronoState(activeFactions);
+    nextChronos[fid] = { ...base, divergence: sharedDivergence };
+  }
   nextChronos[active] = {
     ...state.chrono,
     divergence: sharedDivergence,
   };
   // If any tech was reverse-engineered into rivalTechs for another human seat, unlock it in their chrono too
-  for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+  for (const fid of activeFactions) {
     const copied = state.chrono.rivalTechs[fid] ?? [];
     for (const tid of copied) {
       if (!nextChronos[fid].unlockedTechs.includes(tid)) {
@@ -591,7 +591,7 @@ export function getFactionIncomeBreakdown(
   faction: PlayableFactionId
 ): Array<{ cityId: string; gold: number; food: number; governorBonus: number; supportBonus: number }> {
   const cities = getFactionCities(state, faction);
-  const multiplier = faction === 'wei' ? 1.2 : faction === 'wu' ? 1.1 : 1.0;
+  const traits = getFactionModifiers(faction);
   const foodTechMult = factionHasTech(state, faction, 'agriculture') ? 1.35 : 1.0;
   const goldTechMult = factionHasTech(state, faction, 'printing') ? 1.1 : 1.0;
 
@@ -606,7 +606,7 @@ export function getFactionIncomeBreakdown(
       cityId: city.id,
       gold: Math.round(
         (city.baseGold + city.trade * GOLD_PER_TRADE_LEVEL) *
-          multiplier *
+          traits.goldIncomeMult *
           govBonus *
           goldTechMult *
           people *
@@ -615,7 +615,7 @@ export function getFactionIncomeBreakdown(
       ),
       food: Math.round(
         (city.baseFood + city.farming * FOOD_PER_FARMING_LEVEL) *
-          multiplier *
+          traits.foodIncomeMult *
           govBonus *
           foodTechMult *
           people *
@@ -724,18 +724,22 @@ export function grantHeroXp(hero: General, amount: number): General {
 }
 
 export function checkVictoryState(state: GameState): GameState {
-  const counts: Record<PlayableFactionId, number> = { wei: 0, shu: 0, wu: 0 };
+  const factionIds = getActiveFactionIds(state);
+  const counts = {} as Record<PlayableFactionId, number>;
+  for (const fid of factionIds) {
+    counts[fid] = 0;
+  }
   for (const city of Object.values(state.cities)) {
     if (city.owner !== 'neutral') {
-      counts[city.owner] += 1;
+      counts[city.owner] = (counts[city.owner] ?? 0) + 1;
     }
   }
 
   const def = getScenarioDefinition(state.scenario?.scenarioId);
   const nextFactions = { ...state.factions };
   const activePlayables: PlayableFactionId[] = [];
-  for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
-    const eliminated = counts[fid] === 0;
+  for (const fid of factionIds) {
+    const eliminated = (counts[fid] ?? 0) === 0;
     nextFactions[fid] = { ...nextFactions[fid], isEliminated: eliminated };
     if (!eliminated) activePlayables.push(fid);
   }
@@ -745,8 +749,8 @@ export function checkVictoryState(state: GameState): GameState {
 
   // 1. City count target (e.g., 22 of 32 in Grand Campaign)
   if (!winner && def.victory.cityCountTarget !== null) {
-    for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
-      if (counts[fid] >= def.victory.cityCountTarget) {
+    for (const fid of factionIds) {
+      if ((counts[fid] ?? 0) >= def.victory.cityCountTarget) {
         winner = fid;
         victoryReason = 'city_target';
         break;
@@ -757,7 +761,7 @@ export function checkVictoryState(state: GameState): GameState {
   // 2. Objective Sweep (holding all objective strongholds simultaneously)
   const objectiveIds = def.victory.objectiveCityIds;
   if (!winner && def.victory.sweepAllObjectivesToWin && objectiveIds.length > 0) {
-    for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+    for (const fid of factionIds) {
       if (objectiveIds.every((cid) => state.cities[cid]?.owner === fid)) {
         winner = fid;
         victoryReason = 'objective_sweep';
@@ -770,7 +774,7 @@ export function checkVictoryState(state: GameState): GameState {
   if (!winner && def.victory.holdObjectivesToWin && objectiveIds.length > 0) {
     const { requiredCount, consecutiveTurns } = def.victory.holdObjectivesToWin;
     const streaks = state.scenario?.objectiveHoldStreak;
-    for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+    for (const fid of factionIds) {
       const held = objectiveIds.filter((cid) => state.cities[cid]?.owner === fid).length;
       if (held >= requiredCount && (streaks?.[fid] ?? 0) >= consecutiveTurns) {
         winner = fid;
@@ -1284,15 +1288,15 @@ export function performRecruitTroops(
   if (!city || city.owner !== factionId) return state;
   if (consumeAP && state.actionPoints < 1) return state;
 
-  const goldCost =
-    factionId === 'wei' ? Math.round(ACTION_COSTS.recruitGold * 0.85) : ACTION_COSTS.recruitGold;
+  const traits = getFactionModifiers(factionId);
+  const goldCost = Math.round(ACTION_COSTS.recruitGold * traits.recruitGoldMult);
   const foodCost = cityRecruitFoodCost(city);
   if (faction.gold < goldCost || faction.food < foodCost) return state;
 
   const stationed = getCityGenerals(state, cityId);
   const charismaBonus = stationed.reduce((max, g) => Math.max(max, g.charisma), 60);
 
-  const troopsAdded = levySizeOf(city, charismaBonus);
+  const troopsAdded = Math.round(levySizeOf(city, charismaBonus) * traits.levySizeMult);
   const rawDrill = cityRawLevyDrill(city);
   // Raw recruits water down the garrison's drill, and a levy costs the people's goodwill.
   const updatedCity: City = {
@@ -1778,13 +1782,13 @@ export function performResearchTech(
   // Schedule Hardcore Rival Reverse-Engineering if copyable!
   const nextPendingCopies = [...state.chrono.pendingTechCopies];
   if (tech.copyableByRivals) {
-    const rivals = (['wei', 'shu', 'wu'] as PlayableFactionId[])
-      .filter((fid) => fid !== player && !state.factions[fid].isEliminated)
+    const rivals = getRivalFactionIds(state, player)
+      .filter((fid) => !state.factions[fid].isEliminated)
       .sort((a, b) => getFactionCities(state, b).length - getFactionCities(state, a).length);
     const topRival = rivals[0];
     if (
       topRival &&
-      !state.chrono.rivalTechs[topRival].includes(techId) &&
+      !(state.chrono.rivalTechs[topRival] ?? []).includes(techId) &&
       !nextPendingCopies.some((p) => p.factionId === topRival && p.techId === techId)
     ) {
       nextPendingCopies.push({ factionId: topRival, techId, turnsRemaining: 2 });
@@ -1858,8 +1862,10 @@ export function resolveDuelRound(
   enemyStance: DuelStance,
   chronoInsightBonus: number
 ): DuelRoundLog {
-  const atkBase = Math.round(14 + attacker.war * 0.24 + attacker.level * 1.5);
-  const defBase = Math.round(14 + defender.war * 0.24 + defender.level * 1.5);
+  const atkDuelMult = 1 + getFactionModifiers(attacker.faction).duelDamageBonus;
+  const defDuelMult = 1 + getFactionModifiers(defender.faction).duelDamageBonus;
+  const atkBase = Math.round((14 + attacker.war * 0.24 + attacker.level * 1.5) * atkDuelMult);
+  const defBase = Math.round((14 + defender.war * 0.24 + defender.level * 1.5) * defDuelMult);
 
   let dmgToEnemy = atkBase;
   let dmgToPlayer = defBase;
@@ -1957,7 +1963,10 @@ export function canLaunchRiverStrike(
   state: GameState,
   factionId: PlayableFactionId
 ): boolean {
-  return factionId === 'wu' || factionHasTech(state, factionId, 'steamship');
+  return (
+    getFactionModifiers(factionId).navalCapable ||
+    factionHasTech(state, factionId, 'steamship')
+  );
 }
 
 export function getEligibleStagingCities(
@@ -2263,14 +2272,35 @@ function describeAssaultModifiers(state: GameState, config: TacticalBattleConfig
   if (config.pincerTroops) {
     tags.push({ label: { en: 'Joint Pincer Flank', zh: '多路合围夹击' }, value: '+1 Squad', positive: true });
   }
-  if (attackerFaction === 'shu' && lead) {
-    tags.push({ label: { en: 'Shu Benevolent Valor', zh: '蜀汉仁德精兵' }, value: '+10% ATK', positive: true });
+  const atkTraits = getFactionModifiers(attackerFaction);
+  const defTraits = getFactionModifiers(defenderFaction);
+  if (atkTraits.heroLedAtkBonus > 0 && lead) {
+    tags.push({
+      label: state.factions[attackerFaction].traitName,
+      value: `+${Math.round(atkTraits.heroLedAtkBonus * 100)}% ATK`,
+      positive: true,
+    });
   }
-  if (attackerFaction === 'wu') {
-    tags.push({ label: { en: 'Wu Fire & Fleet', zh: '东吴水师火攻' }, value: 'Fire +12%', positive: true });
+  if (atkTraits.cavalryAssaultBonus > 0 && config.tactic === 'assault') {
+    tags.push({
+      label: state.factions[attackerFaction].traitName,
+      value: `+${Math.round(atkTraits.cavalryAssaultBonus * 100)}% Assault`,
+      positive: true,
+    });
   }
-  if (defenderFaction === 'shu' && toCity.terrain === 'mountain') {
-    tags.push({ label: { en: 'Shu Mountain Defense', zh: '蜀道山险' }, value: '+12% DEF', positive: false });
+  if (atkTraits.fireAttackBonus > 0) {
+    tags.push({
+      label: state.factions[attackerFaction].traitName,
+      value: `Fire +${Math.round(atkTraits.fireAttackBonus * 60)}%`,
+      positive: true,
+    });
+  }
+  if (defenderFaction !== 'neutral' && defTraits.mountainDefBonus > 0 && toCity.terrain === 'mountain') {
+    tags.push({
+      label: state.factions[defenderFaction].traitName,
+      value: `+${Math.round(defTraits.mountainDefBonus * 100)}% DEF`,
+      positive: false,
+    });
   }
 
   if (attackerFaction === state.playerFaction) {
@@ -2833,8 +2863,9 @@ export function performNightRaid(
       opResistance(toCity.troops, detachmentTroops) *
       (factionHasTech(state, attackerFaction, 'medicine') ? 0.75 : 1)
   );
-  const goldPlundered = Math.round(180 + (warStat - 50) * 2.1 + rng() * 50);
-  const foodPlundered = Math.round(140 + (warStat - 50) * 1.8 + rng() * 40);
+  const raidPlunderMult = getFactionModifiers(attackerFaction).raidPlunderMult;
+  const goldPlundered = Math.round((180 + (warStat - 50) * 2.1 + rng() * 50) * raidPlunderMult);
+  const foodPlundered = Math.round((140 + (warStat - 50) * 1.8 + rng() * 40) * raidPlunderMult);
 
   const updatedCities = {
     ...state.cities,
@@ -3597,8 +3628,9 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
   };
 
   // 1. Seasonal Taxes & Upkeep
+  const activeFactions = getActiveFactionIds(state);
   const nextFactions = { ...state.factions };
-  for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+  for (const fid of activeFactions) {
     if (nextFactions[fid].isEliminated) continue;
     const income = getFactionIncome(state, fid);
     const foodUpkeep = getFactionUpkeep(state, fid);
@@ -3670,15 +3702,15 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
   }
 
   // 4. Hardcore Rival Tech Reverse-Engineering Countdown
-  const nextRivalTechs = {
-    wei: [...state.chrono.rivalTechs.wei],
-    shu: [...state.chrono.rivalTechs.shu],
-    wu: [...state.chrono.rivalTechs.wu],
-  };
+  const nextRivalTechs = {} as Record<PlayableFactionId, TechId[]>;
+  for (const fid of activeFactions) {
+    nextRivalTechs[fid] = [...(state.chrono.rivalTechs[fid] ?? [])];
+  }
   const remainingCopies = [];
   for (const copy of state.chrono.pendingTechCopies) {
-    if (nextFactions[copy.factionId].isEliminated) continue;
+    if (!nextFactions[copy.factionId] || nextFactions[copy.factionId].isEliminated) continue;
     if (copy.turnsRemaining <= 1) {
+      if (!nextRivalTechs[copy.factionId]) nextRivalTechs[copy.factionId] = [];
       if (!nextRivalTechs[copy.factionId].includes(copy.techId)) {
         nextRivalTechs[copy.factionId].push(copy.techId);
         const tech = MODERN_TECHS[copy.techId];
@@ -3701,29 +3733,34 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
   // 5. Hardcore Anti-Anomaly Grand Coalition Trigger
   let coalitionActive = state.chrono.coalitionActive;
   const playerCityCount = getFactionCities(state, state.playerFaction).length;
-  const rivals = (['wei', 'shu', 'wu'] as PlayableFactionId[]).filter(
-    (fid) => fid !== state.playerFaction && !nextFactions[fid].isEliminated
-  );
+  const rivals = activeFactions
+    .filter((fid) => fid !== state.playerFaction && !nextFactions[fid].isEliminated)
+    .sort((a, b) => getFactionCities(state, b).length - getFactionCities(state, a).length);
 
   if (
     scenarioDef.features.enableGrandCoalition &&
     !coalitionActive &&
-    rivals.length === 2 &&
+    rivals.length >= 2 &&
     (state.chrono.divergence >= 60 ||
       playerCityCount >= COALITION_CITY_THRESHOLD ||
       state.chrono.unlockedTechs.length >= 3)
   ) {
     coalitionActive = true;
-    const rivalKey = getDiplomacyKey(rivals[0], rivals[1]);
-    if (nextDiplomacy[rivalKey]) {
-      nextDiplomacy[rivalKey] = {
-        ...nextDiplomacy[rivalKey],
-        score: 70,
-        truceTurnsLeft: 5,
-        status: 'allied',
-      };
+    const coalitionMembers = rivals.slice(0, Math.min(3, rivals.length));
+    for (let i = 0; i < coalitionMembers.length; i++) {
+      for (let j = i + 1; j < coalitionMembers.length; j++) {
+        const rivalKey = getDiplomacyKey(coalitionMembers[i], coalitionMembers[j]);
+        if (nextDiplomacy[rivalKey]) {
+          nextDiplomacy[rivalKey] = {
+            ...nextDiplomacy[rivalKey],
+            score: 70,
+            truceTurnsLeft: 5,
+            status: 'allied',
+          };
+        }
+      }
     }
-    for (const r of rivals) {
+    for (const r of coalitionMembers) {
       const pKey = getDiplomacyKey(state.playerFaction, r);
       if (nextDiplomacy[pKey]) {
         nextDiplomacy[pKey] = {
@@ -3734,9 +3771,11 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
         };
       }
     }
+    const membersEn = coalitionMembers.map((id) => nextFactions[id].shortName.en).join(', ');
+    const membersZh = coalitionMembers.map((id) => nextFactions[id].shortName.zh).join('、');
     pushLog('chrono', {
-      en: `GRAND COALITION FORMED! Alarmed by your rapid rise & strange inventions, ${nextFactions[rivals[0]].shortName.en} and ${nextFactions[rivals[1]].shortName.en} unite to crush the "Chrono-Anomaly" (+12% rival resolve)!`,
-      zh: `【天下合纵讨逆】震慑于你的异世科技与扩张势头，${nextFactions[rivals[0]].shortName.zh}与${nextFactions[rivals[1]].shortName.zh}放下旧怨结成联军，誓共讨天命异数（敌军战力 +12%）！`,
+      en: `GRAND COALITION FORMED! Alarmed by your rapid rise & strange inventions, ${membersEn} unite to crush the "Chrono-Anomaly" (+12% rival resolve)!`,
+      zh: `【天下合纵讨逆】震慑于你的异世科技与扩张势头，${membersZh}放下旧怨结成联军，誓共讨天命异数（敌军战力 +12%）！`,
     });
   }
 
@@ -3766,11 +3805,17 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
     const deserters = unrestDeserters(city);
     const drillFloor = cityDrillFloor(city);
     const drillTarget = drillFloor > 0 && city.drill >= drillFloor ? drillFloor : 50;
+    const ownerTraits = getFactionModifiers(city.owner);
+    const restingSupport = clamp(
+      supportRestingLevel(bestCharisma) + ownerTraits.supportRestDelta,
+      20,
+      95
+    );
     let settled: City = {
       ...city,
       troops: city.troops - deserters,
       drill: driftToward(city.drill, drillTarget, DRILL_SEASON_DRIFT),
-      support: driftToward(city.support, supportRestingLevel(bestCharisma), SUPPORT_SEASON_DRIFT),
+      support: driftToward(city.support, restingSupport, SUPPORT_SEASON_DRIFT),
     };
 
     // The governor's season: one aspect of the city moves forward without an order being spent.
@@ -3872,13 +3917,11 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
 
   let nextMultiplayer = state.multiplayer;
   if (nextMultiplayer) {
-    const tickedChronos: Record<PlayableFactionId, ChronoState> = {
-      wei: { ...nextMultiplayer.factionChronos.wei },
-      shu: { ...nextMultiplayer.factionChronos.shu },
-      wu: { ...nextMultiplayer.factionChronos.wu },
-    };
-    for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
-      const prevC = fid === state.playerFaction ? state.chrono : tickedChronos[fid];
+    const tickedChronos = {} as Record<PlayableFactionId, ChronoState>;
+    for (const fid of activeFactions) {
+      const fallbackC =
+        nextMultiplayer.factionChronos[fid] ?? createDefaultChronoState(activeFactions);
+      const prevC = fid === state.playerFaction ? state.chrono : fallbackC;
       const unlocked = [...prevC.unlockedTechs];
       for (const tid of nextRivalTechs[fid] ?? []) {
         if (!unlocked.includes(tid)) unlocked.push(tid);
@@ -3920,7 +3963,7 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
   if (nextScenario) {
     if (scenarioDef.victory.holdObjectivesToWin && scenarioDef.victory.objectiveCityIds.length > 0) {
       const { requiredCount } = scenarioDef.victory.holdObjectivesToWin;
-      for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
+      for (const fid of activeFactions) {
         const held = scenarioDef.victory.objectiveCityIds.filter(
           (cid) => nextCities[cid]?.owner === fid
         ).length;
@@ -3934,7 +3977,7 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
       for (const wave of scenarioDef.reinforcementWaves) {
         if (wave.triggerTurn !== nextTurn) continue;
         if (nextScenario.triggeredWaveIds.includes(wave.id)) continue;
-        if (nextFactions[wave.faction].isEliminated) continue;
+        if (!nextFactions[wave.faction] || nextFactions[wave.faction].isEliminated) continue;
 
         const candidates = [wave.cityId, ...(wave.fallbackCityIds ?? [])];
         const spawnId =
@@ -3954,7 +3997,7 @@ export function advanceSeason(state: GameState, rng: () => number = Math.random)
           };
         }
         if (wave.heroIds && wave.heroIds.length > 0) {
-          if (!heroCatalog) heroCatalog = createInitialGenerals();
+          if (!heroCatalog) heroCatalog = createMasterHeroCatalog();
           for (const hid of wave.heroIds) {
             const existing = nextGenerals[hid];
             if (existing) {

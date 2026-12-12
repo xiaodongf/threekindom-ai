@@ -5,7 +5,17 @@ export interface LocalizedText {
   zh: string;
 }
 
-export type PlayableFactionId = 'wei' | 'shu' | 'wu';
+export type PlayableFactionId =
+  | 'wei'
+  | 'shu'
+  | 'wu'
+  | 'yuan'
+  | 'dong'
+  | 'lubu'
+  | 'liubiao'
+  | 'yuanshu'
+  | 'mateng'
+  | 'liuzhang';
 export type FactionId = PlayableFactionId | 'neutral';
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';

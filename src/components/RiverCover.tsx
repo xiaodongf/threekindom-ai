@@ -1,10 +1,24 @@
-import { ArrowRight, BookOpen, Globe, Languages, Settings, UserRound } from 'lucide-react';
+import { ArrowRight, BookOpen, Castle, Globe, Languages, Settings, Swords, UserRound } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { Language, PlayableFactionId, TravelerAvatarId } from '../game/types.js';
+import type {
+  City,
+  FactionState,
+  Language,
+  PlayableFactionId,
+  TravelerAvatarId,
+} from '../game/types.js';
+import { UI_TEXT, tLoc } from '../i18n/translations.js';
+import { EraTerritoryPreview } from './EraTerritoryPreview.js';
 import { VisualThemeSwitch } from './ui/VisualThemeSwitch.js';
 
 interface RiverCoverProps {
   lang: Language;
+  step: 'era' | 'zhuhou';
+  playableFactions: PlayableFactionId[];
+  factions: Record<PlayableFactionId, FactionState>;
+  cities: City[];
+  focusedFaction: PlayableFactionId | null;
+  onFocusFaction: (fid: PlayableFactionId | null) => void;
   onToggleLang: () => void;
   onSettings: () => void;
   onArchives?: () => void;
@@ -21,15 +35,24 @@ interface RiverCoverProps {
   pledge: (id: PlayableFactionId) => void;
 }
 
-const lords = [
-  { id: 'wei', seal: '魏', en: 'Cao Cao', zh: '曹操', realm: 'Wei' },
-  { id: 'shu', seal: '蜀', en: 'Liu Bei', zh: '刘备', realm: 'Shu' },
-  { id: 'wu', seal: '吴', en: 'Sun Quan', zh: '孙权', realm: 'Wu' },
-] as const;
-
 export function RiverCover(props: RiverCoverProps) {
-  const { lang, onToggleLang, onSettings, onArchives, onMultiplayer, onAccount } = props;
+  const {
+    lang,
+    step,
+    playableFactions,
+    factions,
+    cities,
+    focusedFaction,
+    onFocusFaction,
+    onToggleLang,
+    onSettings,
+    onArchives,
+    onMultiplayer,
+    onAccount,
+  } = props;
   const zh = lang === 'zh';
+  const isMulti = playableFactions.length > 3;
+
   return (
     <div className="river-cover">
       <header className="river-cover-nav">
@@ -44,39 +67,95 @@ export function RiverCover(props: RiverCoverProps) {
         </nav>
       </header>
       <main>
-        <section className="river-opening" aria-labelledby="river-cover-title">
-          <div className="river-cover-copy">
-            <div className="river-period">
-              <span aria-hidden="true" />
-              {props.eraLabel || (zh ? '建安十九年 · 公元 214 年' : '214 AD  /  Late Han dynasty')}
-            </div>
-            <h1 id="river-cover-title" lang={lang}>{zh ? <>三国志<sup>AI</sup></> : <>Three<br />Kingdoms<sup>AI</sup></>}</h1>
-            <figure className="river-verse">
-              <blockquote>
-                <p lang="zh" className={zh ? 'river-main-verse' : 'river-original-verse'}>滚滚长江东逝水，<wbr />浪花淘尽英雄。</p>
-                {zh ? <p className="river-original-verse">是非成败转头空。<br />青山依旧在，几度夕阳红。</p> :
-                  <p className="river-main-verse">East rolls the Yangtze.<br />Its waves sweep heroes away.</p>}
-              </blockquote>
-              <figcaption>{zh ? '杨慎 ·《临江仙》' : 'Yang Shen  /  Linjiang xian'}</figcaption>
-            </figure>
-          </div>
-          <img className="river-cover-painting" src="/art/river-ink/cover.webp"
-            srcSet="/art/river-ink/cover-small.webp 680w, /art/river-ink/cover.webp 1450w"
-            sizes="(max-width: 740px) 100vw, 61vw"
-            alt={zh ? '一轮红日映着青山，长江卷起白浪。岸边的渔父与樵夫举杯相对。' : 'A red sun hangs over blue-green mountains. The Yangtze breaks into white waves as a fisherman and woodcutter raise their cups on the bank.'} />
-        </section>
-        {props.resume}
+        {step === 'era' && (
+          <>
+            <section className="river-opening" aria-labelledby="river-cover-title">
+              <div className="river-cover-copy">
+                <div className="river-period">
+                  <span aria-hidden="true" />
+                  {zh ? '公元 190–219 年 · 群雄逐鹿至三国鼎立' : '190–219 AD  /  Warlords to Three Kingdoms'}
+                </div>
+                <h1 id="river-cover-title" lang={lang}>{zh ? <>三国志<sup>AI</sup></> : <>Three<br />Kingdoms<sup>AI</sup></>}</h1>
+                <figure className="river-verse">
+                  <blockquote>
+                    <p lang="zh" className={zh ? 'river-main-verse' : 'river-original-verse'}>滚滚长江东逝水，<wbr />浪花淘尽英雄。</p>
+                    {zh ? <p className="river-original-verse">是非成败转头空。<br />青山依旧在，几度夕阳红。</p> :
+                      <p className="river-main-verse">East rolls the Yangtze.<br />Its waves sweep heroes away.</p>}
+                  </blockquote>
+                  <figcaption>{zh ? '杨慎 ·《临江仙》' : 'Yang Shen  /  Linjiang xian'}</figcaption>
+                </figure>
+              </div>
+              <img className="river-cover-painting" src="/art/river-ink/cover.webp"
+                srcSet="/art/river-ink/cover-small.webp 680w, /art/river-ink/cover.webp 1450w"
+                sizes="(max-width: 740px) 100vw, 61vw"
+                alt={zh ? '一轮红日映着青山，长江卷起白浪。岸边的渔父与樵夫举杯相对。' : 'A red sun hangs over blue-green mountains. The Yangtze breaks into white waves as a fisherman and woodcutter raise their cups on the bank.'} />
+            </section>
+            {props.resume}
+          </>
+        )}
+
         {props.scenarioSlot}
-        <section className="river-lords" aria-labelledby="river-lords-title">
-          <h2 id="river-lords-title">{zh ? '择一主而事' : 'Choose your lord'}</h2>
-          {lords.map(lord => (
-            <button key={lord.id} className={`river-lord ${lord.id}`} onClick={() => props.pledge(lord.id)}>
-              <span className="lord-seal" aria-hidden="true">{lord.seal}</span>
-              <span><small>{zh ? lord.seal : lord.realm}</small><strong>{lord[lang]}</strong></span>
-              <ArrowRight aria-hidden="true" />
-            </button>
-          ))}
-        </section>
+
+        {step === 'zhuhou' && (
+          <>
+            <div className="w-full px-[clamp(18px,3.3vw,70px)] pb-3">
+              <EraTerritoryPreview
+                cities={cities}
+                factions={factions}
+                playableFactions={playableFactions}
+                focusedFaction={focusedFaction}
+                onFocusFaction={onFocusFaction}
+                lang={lang}
+                variant="river"
+              />
+            </div>
+
+            <section
+              className={`river-lords ${isMulti ? 'river-lords-multi' : ''}`}
+              aria-labelledby="river-lords-title"
+            >
+              <h2 id="river-lords-title">
+                {zh ? '第二步 · 择诸侯而事' : 'Step 2 · Choose your lord'}
+              </h2>
+              {playableFactions.map((fid) => {
+                const faction = factions[fid];
+                if (!faction) return null;
+                const owned = cities.filter((c) => c.owner === fid);
+                const troops = owned.reduce((sum, c) => sum + c.troops, 0);
+                const isFocused = focusedFaction === fid;
+                return (
+                  <button
+                    key={fid}
+                    type="button"
+                    className={`river-lord ${fid} ${isFocused ? 'river-lord-focused' : ''}`}
+                    onMouseEnter={() => onFocusFaction(fid)}
+                    onFocus={() => onFocusFaction(fid)}
+                    onClick={() => props.pledge(fid)}
+                  >
+                    <span
+                      className="lord-seal"
+                      aria-hidden="true"
+                      style={{ backgroundColor: faction.color }}
+                    >
+                      {faction.bannerChar}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <small>
+                        {tLoc(faction.name, lang)} · {tLoc(UI_TEXT.difficulty[faction.difficulty], lang)}
+                      </small>
+                      <strong>{tLoc(faction.rulerName, lang)}</strong>
+                      <span className="river-lord-meta">
+                        <span><Castle className="inline w-3 h-3 mr-0.5" />{owned.length}</span>
+                        <span><Swords className="inline w-3 h-3 mr-0.5" />{troops.toLocaleString()}</span>
+                      </span>
+                    </span>
+                    <ArrowRight aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </section>
+          </>
+        )}
       </main>
       <footer className="river-traveller">
         <label>{zh ? '穿越者' : 'Traveller'} <input value={props.playerName} onChange={e => props.setPlayerName(e.target.value)}

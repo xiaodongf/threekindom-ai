@@ -33,6 +33,7 @@ import {
   reliefOfficerBonus,
 } from '../game/cityAspects.js';
 import { ACTION_COSTS, PROVINCES, RIVER_LINKS } from '../game/data.js';
+import { getFactionModifiers } from '../game/factions.js';
 import {
   GOVERNOR_FOCI,
   WORKS_PER_LEVEL,
@@ -160,10 +161,9 @@ export function CityPanel({
     state.actionPoints > 0 &&
     (adjacentStaging.length > 0 || riverStaging.length > 0 || canSpyglassDiscord);
 
-  const recruitGold =
-    state.playerFaction === 'wei'
-      ? Math.round(ACTION_COSTS.recruitGold * 0.85)
-      : ACTION_COSTS.recruitGold;
+  const recruitGold = Math.round(
+    ACTION_COSTS.recruitGold * getFactionModifiers(state.playerFaction).recruitGoldMult
+  );
   const recruitFood = cityRecruitFoodCost(city);
   const farmGold = cityEconomyOrderGoldCost(city, 'farming');
   const tradeGold = cityEconomyOrderGoldCost(city, 'trade');

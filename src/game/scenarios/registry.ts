@@ -4,6 +4,8 @@ import {
   createInitialFactions,
   createInitialGenerals,
 } from '../data.js';
+import { createDiplomacyForFactions, getActiveFactionIds } from '../factions.js';
+import { createMasterHeroCatalog } from '../heroes.js';
 import type {
   City,
   DiplomacyRelation,
@@ -16,7 +18,9 @@ import type {
   ScenarioRuntimeState,
   Season,
 } from '../types.js';
+import { COALITION_190_SCENARIO } from './coalition190.js';
 import { GRAND_214_SCENARIO } from './grand214.js';
+import { GUANDU_200_SCENARIO } from './guandu200.js';
 import { RED_CLIFFS_208_SCENARIO } from './redCliffs208.js';
 import type {
   ScenarioDefinition,
@@ -25,23 +29,29 @@ import type {
   ScenarioScoreEntry,
   ScenarioStoryResolution,
 } from './types.js';
+import { WARLORDS_194_SCENARIO } from './warlords194.js';
 import { XIANGFAN_219_SCENARIO } from './xiangfan219.js';
 
 export const DEFAULT_SCENARIO_ID = GRAND_214_SCENARIO.id;
 
 export const SCENARIOS: Record<string, ScenarioDefinition> = {
+  [COALITION_190_SCENARIO.id]: COALITION_190_SCENARIO,
+  [WARLORDS_194_SCENARIO.id]: WARLORDS_194_SCENARIO,
+  [GUANDU_200_SCENARIO.id]: GUANDU_200_SCENARIO,
+  [RED_CLIFFS_208_SCENARIO.id]: RED_CLIFFS_208_SCENARIO,
   [GRAND_214_SCENARIO.id]: GRAND_214_SCENARIO,
   [XIANGFAN_219_SCENARIO.id]: XIANGFAN_219_SCENARIO,
-  [RED_CLIFFS_208_SCENARIO.id]: RED_CLIFFS_208_SCENARIO,
 };
 
+/** Scenarios in historical chronological order (190 AD -> 219 AD) for the Era Picker. */
 export const SCENARIO_ORDER: string[] = [
+  COALITION_190_SCENARIO.id,
+  WARLORDS_194_SCENARIO.id,
+  GUANDU_200_SCENARIO.id,
+  RED_CLIFFS_208_SCENARIO.id,
   GRAND_214_SCENARIO.id,
   XIANGFAN_219_SCENARIO.id,
-  RED_CLIFFS_208_SCENARIO.id,
 ];
-
-const PLAYABLE_FACTIONS: PlayableFactionId[] = ['wei', 'shu', 'wu'];
 
 const MONTH_EN = [
   'Jan',
@@ -134,14 +144,20 @@ export function formatScenarioDateLabel(
 }
 
 export function createInitialScenarioRuntime(scenario: ScenarioDefinition): ScenarioRuntimeState {
+  const objectiveHoldStreak = {} as Record<PlayableFactionId, number>;
+  const battlesWon = {} as Record<PlayableFactionId, number>;
+  for (const fid of scenario.playableFactions) {
+    objectiveHoldStreak[fid] = 0;
+    battlesWon[fid] = 0;
+  }
   return {
     scenarioId: scenario.id,
     mode: scenario.mode,
     turnUnit: scenario.turnUnit,
     ...(scenario.turnUnit === 'month' ? { month: scenario.startMonth ?? 1 } : {}),
     maxTurns: scenario.victory.maxTurns,
-    objectiveHoldStreak: { wei: 0, shu: 0, wu: 0 },
-    battlesWon: { wei: 0, shu: 0, wu: 0 },
+    objectiveHoldStreak,
+    battlesWon,
     triggeredWaveIds: [],
     ...(scenario.initialFlags ? { flags: { ...scenario.initialFlags } } : {}),
   };
@@ -162,11 +178,14 @@ export interface ScenarioInitialWorld {
 export function buildScenarioInitialWorld(scenarioId?: string | null): ScenarioInitialWorld {
   const scenario = getScenarioDefinition(scenarioId);
   const baseFactions = createInitialFactions();
-  const factions: Record<PlayableFactionId, FactionState> = {
-    wei: { ...baseFactions.wei, ...(scenario.factionOverrides?.wei ?? {}), id: 'wei' },
-    shu: { ...baseFactions.shu, ...(scenario.factionOverrides?.shu ?? {}), id: 'shu' },
-    wu: { ...baseFactions.wu, ...(scenario.factionOverrides?.wu ?? {}), id: 'wu' },
-  };
+  const factions = {} as Record<PlayableFactionId, FactionState>;
+  for (const fid of scenario.playableFactions) {
+    factions[fid] = {
+      ...baseFactions[fid],
+      ...(scenario.factionOverrides?.[fid] ?? {}),
+      id: fid,
+    };
+  }
 
   const allCities = createInitialCities();
   const activeSet = scenario.activeCityIds ? new Set(scenario.activeCityIds) : null;
@@ -188,15 +207,16 @@ export function buildScenarioInitialWorld(scenarioId?: string | null): ScenarioI
     };
   }
 
-  const allGenerals = createInitialGenerals();
   const generals: Record<string, General> = {};
   if (scenario.heroPlacements === null) {
-    for (const [gid, gen] of Object.entries(allGenerals)) {
+    const all214Generals = createInitialGenerals();
+    for (const [gid, gen] of Object.entries(all214Generals)) {
       generals[gid] = { ...gen, vendettaAgainst: [...gen.vendettaAgainst] };
     }
   } else {
+    const masterCatalog = createMasterHeroCatalog();
     for (const [gid, placement] of Object.entries(scenario.heroPlacements)) {
-      const base = allGenerals[gid];
+      const base = masterCatalog[gid];
       if (!base) continue;
       generals[gid] = {
         ...base,
@@ -213,16 +233,27 @@ export function buildScenarioInitialWorld(scenarioId?: string | null): ScenarioI
     }
   }
 
-  const baseDiplomacy = createInitialDiplomacy();
-  const diplomacy: Record<string, DiplomacyRelation> = {};
-  for (const [key, rel] of Object.entries(baseDiplomacy)) {
-    const ov = scenario.diplomacyOverrides?.[key];
-    diplomacy[key] = {
-      ...rel,
-      ...(ov ?? {}),
-      pair: key,
-      factions: [...rel.factions] as [PlayableFactionId, PlayableFactionId],
-    };
+  const isClassicThree =
+    scenario.playableFactions.length === 3 &&
+    scenario.playableFactions.includes('wei') &&
+    scenario.playableFactions.includes('shu') &&
+    scenario.playableFactions.includes('wu');
+
+  let diplomacy: Record<string, DiplomacyRelation>;
+  if (isClassicThree) {
+    const baseDiplomacy = createInitialDiplomacy();
+    diplomacy = {};
+    for (const [key, rel] of Object.entries(baseDiplomacy)) {
+      const ov = scenario.diplomacyOverrides?.[key];
+      diplomacy[key] = {
+        ...rel,
+        ...(ov ?? {}),
+        pair: key,
+        factions: [...rel.factions] as [PlayableFactionId, PlayableFactionId],
+      };
+    }
+  } else {
+    diplomacy = createDiplomacyForFactions(scenario.playableFactions, scenario.diplomacyOverrides);
   }
 
   return { scenario, factions, cities, generals, diplomacy };
@@ -279,10 +310,11 @@ export function computeScenarioScoreboard(state: GameState): ScenarioScoreboard 
     perBattleWon: 1,
   };
   const objectiveSet = new Set(def.victory.objectiveCityIds);
-  const streaks = state.scenario?.objectiveHoldStreak ?? { wei: 0, shu: 0, wu: 0 };
-  const wins = state.scenario?.battlesWon ?? { wei: 0, shu: 0, wu: 0 };
+  const streaks = state.scenario?.objectiveHoldStreak ?? ({} as Record<PlayableFactionId, number>);
+  const wins = state.scenario?.battlesWon ?? ({} as Record<PlayableFactionId, number>);
+  const activeFactions = getActiveFactionIds(state);
 
-  const entries: ScenarioScoreEntry[] = PLAYABLE_FACTIONS.map((fid) => {
+  const entries: ScenarioScoreEntry[] = activeFactions.map((fid) => {
     const ownedCities = Object.values(state.cities).filter((c) => c.owner === fid);
     const objectivesHeld = ownedCities.filter((c) => objectiveSet.has(c.id)).length;
     const regularCities = ownedCities.length - objectivesHeld;

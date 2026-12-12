@@ -12,9 +12,10 @@ import {
   getFactionGenerals,
   getTechEffectiveGoldCost,
 } from '../game/engine.js';
+import { getRivalFactionIds } from '../game/factions.js';
 import { getScenarioDefinition } from '../game/scenarios/registry.js';
 import { MODERN_TECHS, TECH_ORDER } from '../game/tech.js';
-import type { GameState, Language, PlayableFactionId, TechId } from '../game/types.js';
+import type { GameState, Language, TechId } from '../game/types.js';
 import { tLoc } from '../i18n/translations.js';
 import { Art } from './ui/Art.js';
 import { TechTree } from './ui/TechTree.js';
@@ -62,7 +63,7 @@ export function TechLabPanel({ state, lang, onResearchTech }: TechLabPanelProps)
   );
   const selectedResearcher = myActiveHeroes.find((h) => h.id === researcherId) || myActiveHeroes[0];
 
-  const rivals = (['wei', 'shu', 'wu'] as PlayableFactionId[]).filter((f) => f !== player);
+  const rivals = getRivalFactionIds(state, player);
   const copiedByRivals = rivals.flatMap((fid) =>
     (state.chrono.rivalTechs[fid] || []).map((tid) => ({ fid, tid }))
   );

@@ -3,14 +3,16 @@ import { Anchor, Crosshair, Shield, Wind } from 'lucide-react';
 import type { TacticalUnit } from '../../game/tacticalTypes.js';
 import type { FactionId, Language } from '../../game/types.js';
 import { tLoc } from '../../i18n/translations.js';
+import { FACTION_UI } from '../../utils/factionPalette.js';
 import { Art } from '../ui/Art.js';
 
-const FACTION_TOKEN: Record<FactionId, { rim: string; plinth: string; badge: string }> = {
-  wei: { rim: '#8fb2d6', plinth: '#3a5f8a', badge: '魏' },
-  shu: { rim: '#82ba90', plinth: '#346a43', badge: '蜀' },
-  wu: { rim: '#e18a77', plinth: '#a53323', badge: '吴' },
-  neutral: { rim: '#c9bda2', plinth: '#6e6453', badge: '群' },
-};
+const FACTION_TOKEN: Record<FactionId, { rim: string; plinth: string; badge: string }> =
+  Object.fromEntries(
+    (Object.keys(FACTION_UI) as FactionId[]).map((fid) => [
+      fid,
+      { rim: FACTION_UI[fid].rim, plinth: FACTION_UI[fid].plinth, badge: FACTION_UI[fid].badge },
+    ])
+  ) as Record<FactionId, { rim: string; plinth: string; badge: string }>;
 
 /**
  * Troop bar that shows a loss before it takes it away: the lost part stays pale for a beat, then

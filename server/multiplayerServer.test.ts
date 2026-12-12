@@ -537,4 +537,62 @@ describe('Network Multi-User SQLite Server (Auth, Solo Cloud Saves & Shared Room
       else process.env.RAILWAY_VOLUME_MOUNT_PATH = prevMount;
     }
   });
+
+  it('supports 9-zhuhou early-stage multiplayer rooms (Warlords 194 AD) with Lü Bu & Yuan Shao seats', async () => {
+    const regLubu = await api<{ sessionToken: string }>('/api/auth/register', {
+      method: 'POST',
+      body: { username: 'lubu_194', password: 'fengxian', displayName: 'Flying General' },
+    });
+    const regYuan = await api<{ sessionToken: string }>('/api/auth/register', {
+      method: 'POST',
+      body: { username: 'yuanshao_194', password: 'ben_chu', displayName: 'Lord Yuan' },
+    });
+    const lubuToken = regLubu.data.sessionToken;
+    const yuanToken = regYuan.data.sessionToken;
+
+    const created = await api<{ room: MultiplayerRoomSummary }>('/api/rooms', {
+      method: 'POST',
+      token: lubuToken,
+      body: {
+        name: 'Warlords 194 Clash',
+        scenarioId: 'warlords_194',
+        hostFaction: 'lubu',
+      },
+    });
+    expect(created.status).toBe(200);
+    const code = created.data.room.code;
+    expect(Object.keys(created.data.room.seats)).toHaveLength(9);
+    expect(created.data.room.seats.lubu.seatType).toBe('human');
+    expect(created.data.room.seats.lubu.userId).toBeTruthy();
+
+    // Second human joins as Yuan Shao (open seat)
+    const joined = await api<{ room: MultiplayerRoomSummary }>(`/api/rooms/${code}/join`, {
+      method: 'POST',
+      token: yuanToken,
+      body: { faction: 'yuan' },
+    });
+    expect(joined.status).toBe(200);
+    expect(joined.data.room.myFaction).toBe('yuan');
+
+    // Convert any remaining unclaimed human seat to AI before launching
+    for (const [fid, seat] of Object.entries(joined.data.room.seats)) {
+      if (seat.seatType === 'human' && !seat.userId) {
+        await api(`/api/rooms/${code}/seat`, {
+          method: 'POST',
+          token: lubuToken,
+          body: { faction: fid, seatType: 'ai' },
+        });
+      }
+    }
+
+    const started = await api<{ room: MultiplayerRoomSummary; state: GameState }>(
+      `/api/rooms/${code}/start`,
+      { method: 'POST', token: lubuToken, body: {} }
+    );
+    expect(started.status).toBe(200);
+    expect(started.data.room.status).toBe('active');
+    expect(started.data.state.year).toBe(194);
+    expect(started.data.state.factions.lubu.bannerChar).toBe('吕');
+    expect(started.data.state.factions.yuan.bannerChar).toBe('袁');
+  });
 });

@@ -38,7 +38,6 @@ import { handleAITurnRequest } from './ai/registry.js';
 import { requireAuthMiddleware } from './auth.js';
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const PLAYABLE_FACTIONS: PlayableFactionId[] = ['wei', 'shu', 'wu'];
 export const ALLOWED_TURN_TIMER_SECONDS = [120, 300] as const;
 
 function normalizeTurnTimerSeconds(raw: unknown): number | null {
@@ -202,7 +201,8 @@ function summarizeState(
 ): StoredStateSummary {
   if (!state) {
     const world = buildScenarioInitialWorld(scenarioId);
-    const counts: Record<FactionId, number> = { wei: 0, shu: 0, wu: 0, neutral: 0 };
+    const counts = { neutral: 0 } as Record<FactionId, number>;
+    for (const fid of world.scenario.playableFactions) counts[fid] = 0;
     for (const c of Object.values(world.cities)) {
       counts[c.owner] = (counts[c.owner] ?? 0) + 1;
     }
@@ -216,7 +216,8 @@ function summarizeState(
       cityCounts: counts,
     };
   }
-  const counts: Record<FactionId, number> = { wei: 0, shu: 0, wu: 0, neutral: 0 };
+  const counts = { neutral: 0 } as Record<FactionId, number>;
+  for (const fid of Object.keys(state.factions) as PlayableFactionId[]) counts[fid] = 0;
   for (const c of Object.values(state.cities)) {
     counts[c.owner] = (counts[c.owner] ?? 0) + 1;
   }
@@ -273,7 +274,7 @@ export function createRoomsRouter(db: Database.Database): Router {
     const seats = {} as Record<PlayableFactionId, RoomSeatInfo>;
     let myFaction: PlayableFactionId | null = null;
 
-    for (const fid of PLAYABLE_FACTIONS) {
+    for (const fid of scenarioDef.playableFactions) {
       const s = seatRows.find((r) => r.faction === fid);
       const userId = s?.user_id ?? null;
       if (userId && userId === viewerUserId) {
@@ -427,14 +428,24 @@ export function createRoomsRouter(db: Database.Database): Router {
         nowIso
       );
 
-      for (const fid of PLAYABLE_FACTIONS) {
+      const isMultiZhuhou = scenarioDef.playableFactions.length > 3;
+      let defaultOpenHumansAssigned = 0;
+      for (const fid of scenarioDef.playableFactions) {
         if (fid === hostFaction) {
           db.prepare(
             `INSERT INTO mp_room_players (room_id, faction, seat_type, user_id, player_name, avatar, loadout_tech, last_seen_at)
              VALUES (?, ?, 'human', ?, ?, ?, ?, ?)`
           ).run(roomId, fid, user.id, hostPlayerName, hostAvatar, hostLoadout, nowIso);
         } else {
-          const st = body.seatConfig?.[fid] === 'ai' ? 'ai' : 'human';
+          let st: 'human' | 'ai';
+          if (body.seatConfig?.[fid] === 'ai' || body.seatConfig?.[fid] === 'human') {
+            st = body.seatConfig[fid]!;
+          } else if (isMultiZhuhou) {
+            st = defaultOpenHumansAssigned < 2 ? 'human' : 'ai';
+            if (st === 'human') defaultOpenHumansAssigned += 1;
+          } else {
+            st = 'human';
+          }
           db.prepare(
             `INSERT INTO mp_room_players (room_id, faction, seat_type, user_id, player_name, avatar, loadout_tech, last_seen_at)
              VALUES (?, ?, ?, NULL, ?, 'male', ?, NULL)`
@@ -508,7 +519,8 @@ export function createRoomsRouter(db: Database.Database): Router {
       return;
     }
 
-    const desiredFaction: PlayableFactionId | undefined = PLAYABLE_FACTIONS.includes(
+    const roomScenario = getScenarioDefinition(row.scenario_id);
+    const desiredFaction: PlayableFactionId | undefined = roomScenario.playableFactions.includes(
       body.faction as PlayableFactionId
     )
       ? (body.faction as PlayableFactionId)
@@ -586,9 +598,10 @@ export function createRoomsRouter(db: Database.Database): Router {
     };
     const faction = body.faction;
     const seatType = body.seatType;
+    const roomScenario = getScenarioDefinition(row.scenario_id);
     if (
       !faction ||
-      !PLAYABLE_FACTIONS.includes(faction) ||
+      !roomScenario.playableFactions.includes(faction) ||
       (seatType !== 'human' && seatType !== 'ai')
     ) {
       res.status(400).json({ error: 'Invalid faction or seatType' });
@@ -648,7 +661,9 @@ export function createRoomsRouter(db: Database.Database): Router {
       .all(row.id) as SeatRow[];
     const mySeat = seatRows.find((s) => s.user_id === user.id);
     const targetFaction: PlayableFactionId | undefined =
-      body.faction && PLAYABLE_FACTIONS.includes(body.faction) ? body.faction : mySeat?.faction;
+      body.faction && scenarioDef.playableFactions.includes(body.faction)
+        ? body.faction
+        : mySeat?.faction;
 
     if (!targetFaction) {
       res.status(400).json({ error: 'Select a kingdom seat first' });

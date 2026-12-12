@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Gift, Handshake, Loader2, MessageSquare, Send, Swords } from 'lucide-react';
 import { ACTION_COSTS } from '../game/data.js';
 import { getFactionCities, getRelation } from '../game/engine.js';
+import { getRivalFactionIds } from '../game/factions.js';
 import type {
   AIRequestConfig,
   DiplomacyProposalType,
@@ -31,9 +32,12 @@ export function DiplomacyPanel({
   aiConfig,
   onDiplomacyResolved,
 }: DiplomacyPanelProps) {
-  const rivals = (['wei', 'shu', 'wu'] as PlayableFactionId[]).filter(
-    (f) => f !== state.playerFaction
-  );
+  const rivals = getRivalFactionIds(state).sort((a, b) => {
+    const aElim = state.factions[a].isEliminated ? 1 : 0;
+    const bElim = state.factions[b].isEliminated ? 1 : 0;
+    if (aElim !== bElim) return aElim - bElim;
+    return getFactionCities(state, b).length - getFactionCities(state, a).length;
+  });
   const [selectedRival, setSelectedRival] = useState<PlayableFactionId>(rivals[0]);
   const [envoyText, setEnvoyText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -76,7 +80,7 @@ export function DiplomacyPanel({
   return (
     <div className="p-4 space-y-4 overflow-y-auto h-full">
       {/* Rival Switcher Cards */}
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-2 gap-2">
         {rivals.map((fid) => {
           const rf = state.factions[fid];
           const rel = getRelation(state, state.playerFaction, fid);
@@ -85,7 +89,9 @@ export function DiplomacyPanel({
             <button
               key={fid}
               onClick={() => setSelectedRival(fid)}
-              className={`text-left p-3 rounded-xl border transition cursor-pointer ${
+              className={`text-left p-2.5 rounded-xl border transition cursor-pointer ${
+                rf.isEliminated ? 'opacity-50' : ''
+              } ${
                 active
                   ? 'bg-white/[0.07] border-[#d4a853]'
                   : 'bg-[#12100d]/80 border-white/10 hover:border-white/25'

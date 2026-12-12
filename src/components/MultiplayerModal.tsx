@@ -53,7 +53,6 @@ interface MultiplayerModalProps {
   onClose: () => void;
 }
 
-const FACTIONS_ORDER: PlayableFactionId[] = ['wei', 'shu', 'wu'];
 const TURN_TIMER_OPTIONS: Array<{ value: number | null; en: string; zh: string }> = [
   { value: null, en: 'Off', zh: '不限时' },
   { value: 120, en: '2 min', zh: '2 分钟' },
@@ -717,8 +716,8 @@ export function MultiplayerModal({
                     </div>
                   </div>
 
-                  {/* Scenario Picker */}
-                  <div className="grid grid-cols-3 gap-1.5">
+                  {/* Scenario Picker (Step 1: Time Period) */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                     {scenarios.map((sc) => {
                       const picked = sc.id === selectedScenarioId;
                       const isTh = sc.mode === 'theater_campaign';
@@ -728,6 +727,9 @@ export function MultiplayerModal({
                           type="button"
                           onClick={() => {
                             setSelectedScenarioId(sc.id);
+                            if (!sc.playableFactions.includes(hostFaction)) {
+                              setHostFaction(sc.playableFactions[0]);
+                            }
                             if (sc.mode === 'grand_campaign' && turnTimerSeconds !== null) {
                               setTurnTimerSeconds(null);
                             } else if (sc.mode === 'theater_campaign' && turnTimerSeconds === null) {
@@ -746,11 +748,11 @@ export function MultiplayerModal({
                           <div className="text-[9.5px] text-amber-200/80 truncate">
                             {isTh
                               ? zh
-                                ? `${sc.activeCityIds?.length}城 · ${sc.victory.maxTurns}月`
-                                : `${sc.activeCityIds?.length}c · ${sc.victory.maxTurns} mo`
+                                ? `${sc.activeCityIds?.length}城 · ${sc.victory.maxTurns}月 · ${sc.playableFactions.length}雄`
+                                : `${sc.activeCityIds?.length}c · ${sc.victory.maxTurns}mo · ${sc.playableFactions.length} lords`
                               : zh
-                                ? '32城长局'
-                                : '32c Full'}
+                                ? `32城 · ${sc.playableFactions.length}路诸侯`
+                                : `32c · ${sc.playableFactions.length} Zhuhous`}
                           </div>
                         </button>
                       );
@@ -793,13 +795,25 @@ export function MultiplayerModal({
                       className="flex-1 min-w-0 rounded-lg bg-black/60 border border-white/15 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-400"
                     />
                     <select
-                      value={hostFaction}
+                      value={
+                        getScenarioDefinition(selectedScenarioId).playableFactions.includes(hostFaction)
+                          ? hostFaction
+                          : getScenarioDefinition(selectedScenarioId).playableFactions[0]
+                      }
                       onChange={(e) => setHostFaction(e.target.value as PlayableFactionId)}
                       className="shrink-0 rounded-lg bg-black/60 border border-white/15 px-2 py-1.5 text-xs text-amber-100 focus:outline-none focus:border-amber-400"
                     >
-                      <option value="wei">{zh ? '执掌曹魏' : 'Play Wei'}</option>
-                      <option value="shu">{zh ? '执掌蜀汉' : 'Play Shu'}</option>
-                      <option value="wu">{zh ? '执掌东吴' : 'Play Wu'}</option>
+                      {getScenarioDefinition(selectedScenarioId).playableFactions.map((fid) => {
+                        const base = factions[fid];
+                        const ov = getScenarioDefinition(selectedScenarioId).factionOverrides?.[fid];
+                        const ruler = ov?.rulerName ?? base.rulerName;
+                        const name = ov?.name ?? base.name;
+                        return (
+                          <option key={fid} value={fid}>
+                            {zh ? `执掌${name.zh}（${ruler.zh}）` : `Play ${ruler.en}`}
+                          </option>
+                        );
+                      })}
                     </select>
                     <button
                       type="submit"
@@ -891,8 +905,9 @@ export function MultiplayerModal({
 
                               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
                                 <span>{formatRoomClock(room, zh)}</span>
-                                {FACTIONS_ORDER.map((f) => {
+                                {getScenarioDefinition(room.scenarioId).playableFactions.map((f) => {
                                   const s = room.seats[f];
+                                  if (!s) return null;
                                   return (
                                     <span key={f} className="inline-flex items-center gap-1">
                                       <span
@@ -988,14 +1003,18 @@ export function MultiplayerModal({
                             )}
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            {FACTIONS_ORDER.map((f) => {
-                              const s = lobby.seats[f];
-                              return `${factions[f].shortName[lang]}: ${
-                                s.seatType === 'ai'
-                                  ? 'AI'
-                                  : s.playerName || (zh ? '空缺可入' : 'Open')
-                              }`;
-                            }).join(' · ')}
+                            {getScenarioDefinition(lobby.scenarioId)
+                              .playableFactions.map((f) => {
+                                const s = lobby.seats[f];
+                                if (!s) return null;
+                                return `${factions[f].shortName[lang]}: ${
+                                  s.seatType === 'ai'
+                                    ? 'AI'
+                                    : s.playerName || (zh ? '空缺可入' : 'Open')
+                                }`;
+                              })
+                              .filter(Boolean)
+                              .join(' · ')}
                           </div>
                         </div>
 

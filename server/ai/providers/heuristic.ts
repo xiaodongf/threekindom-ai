@@ -4,6 +4,7 @@ import {
   isCityEligibleForAnySpecialty,
 } from '../../../src/game/citySpecialties.js';
 import { ACTION_COSTS } from '../../../src/game/data.js';
+import { getFactionModifiers, getRivalFactionIds } from '../../../src/game/factions.js';
 import {
   computeScenarioScoreboard,
   getScenarioDefinition,
@@ -30,10 +31,11 @@ function cityName(city: City, lang: Language): string {
 }
 
 function pickBestTactic(target: City, factionId: PlayableFactionId): TacticId {
+  const traits = getFactionModifiers(factionId);
   if (target.terrain === 'river') return 'fire';
   if (target.terrain === 'mountain') return 'ambush';
   if (target.terrain === 'fortress' || target.defense >= 4) return 'siege';
-  if (factionId === 'wu') return 'fire';
+  if (traits.fireAttackBonus > 0) return 'fire';
   return 'assault';
 }
 
@@ -168,8 +170,8 @@ export function generateHeuristicAdvisorReply(
     }
   }
 
-  const rivals = (['wei', 'shu', 'wu'] as PlayableFactionId[]).filter(
-    (f) => f !== player && !state.factions[f].isEliminated
+  const rivals = getRivalFactionIds(state, player).filter(
+    (f) => !state.factions[f].isEliminated
   );
   const strongestRival = rivals.sort((a, b) => {
     const ta = Object.values(state.cities)
@@ -396,7 +398,10 @@ export function generateHeuristicHeroEncounter(req: HeroEncounterRequest): {
   }
 
   const difficulty = mode === 'persuade' ? Math.max(45, hero.loyalty - 8) : 52;
-  const totalScore = Math.round(envoyCharisma * 0.48 + approachScore + trustBonus + printingBonus);
+  const factionRecruitBonus = getFactionModifiers(gameState.playerFaction).heroRecruitBonus;
+  const totalScore = Math.round(
+    envoyCharisma * 0.48 + approachScore + trustBonus + printingBonus + factionRecruitBonus
+  );
 
   if (totalScore >= difficulty) {
     const usedFuture = approach === 'future_intel';
@@ -729,7 +734,9 @@ export function generateHeuristicAITurn(
   }
 
   // 6b. Levy where the border (or owned objective stronghold) is thinnest, leaving alone restless cities.
-  const recruitGold = factionId === 'wei' ? 153 : 180;
+  const recruitGold = Math.round(
+    ACTION_COSTS.recruitGold * getFactionModifiers(factionId).recruitGoldMult
+  );
   const prioritizedFront = [...frontline].sort(
     (a, b) => Number(objectiveSet.has(b.id)) - Number(objectiveSet.has(a.id)) || a.troops - b.troops
   );

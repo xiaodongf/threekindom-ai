@@ -11,19 +11,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { getHeroDuelProfile } from '../src/game/heroDuelProfiles.js';
-import { createInitialHeroes } from '../src/game/heroes.js';
-import type { FactionId, General } from '../src/game/types.js';
+import { createMasterHeroCatalog } from '../src/game/heroes.js';
+import type { General } from '../src/game/types.js';
+import { FACTION_UI } from '../src/utils/factionPalette.js';
 
 const outDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'portraits');
 const redoArg = process.argv.indexOf('--redo');
 const redo = new Set(redoArg >= 0 ? (process.argv[redoArg + 1] ?? '').split(',').filter(Boolean) : []);
 
-const REALM: Record<FactionId, string> = {
-  wei: '#4c78a8',
-  shu: '#438554',
-  wu: '#c2432f',
-  neutral: '#b08a3e',
-};
 const CJK = "'Noto Serif CJK SC', 'Noto Serif SC', 'Source Han Serif SC', serif";
 
 function headgear(kind: string, accent: string): string {
@@ -115,7 +110,7 @@ function weapon(kind: string, variant: string, accent: string): string {
 
 function portraitSvg(hero: General): string {
   const kit = getHeroDuelProfile(hero);
-  const realm = REALM[hero.faction];
+  const realm = (FACTION_UI[hero.faction] ?? FACTION_UI.neutral).fill;
   const accent = kit.tasselColor;
   const robe = kit.isScholarRobe;
   const nameChars = [...hero.name.zh];
@@ -199,7 +194,7 @@ function portraitSvg(hero: General): string {
 
 await mkdir(outDir, { recursive: true });
 let written = 0;
-for (const hero of Object.values(createInitialHeroes())) {
+for (const hero of Object.values(createMasterHeroCatalog())) {
   const file = path.join(outDir, `${hero.id}.jpg`);
   const exists = await access(file).then(
     () => true,

@@ -57,8 +57,10 @@ export function pickSeasonalStoryEvent(state: GameState): StoryEvent | null {
     };
   }
 
-  // 2. Fated Crisis: Fallen Phoenix Slope (Turn 3, if Pang Tong is still wandering)
+  // 2. Fated Crisis: Fallen Phoenix Slope (Turn 3 in 214 AD Grand Campaign, if Pang Tong is still wandering)
+  const scenarioId = state.scenario?.scenarioId ?? 'grand_214';
   if (
+    scenarioId === 'grand_214' &&
     turn === 3 &&
     !chrono.triggeredEventIds.includes('fallen_phoenix') &&
     state.generals.pangtong?.status === 'wandering'
@@ -102,14 +104,26 @@ export function pickSeasonalStoryEvent(state: GameState): StoryEvent | null {
   }
 
   // 3. Fated Crisis: A Genius Strikes Ill (Turn 5)
-  const illHeroId =
-    playerFaction === 'wei' ? 'guojia' : playerFaction === 'wu' ? 'lumeng' : 'zhugeliang';
-  const illHero = state.generals[illHeroId];
+  const preferredIllId =
+    playerFaction === 'wei'
+      ? 'guojia'
+      : playerFaction === 'wu'
+        ? 'lumeng'
+        : playerFaction === 'shu'
+          ? 'zhugeliang'
+          : undefined;
+  const preferredHero = preferredIllId ? state.generals[preferredIllId] : undefined;
+  const illHero =
+    preferredHero && preferredHero.faction === playerFaction && preferredHero.status === 'active'
+      ? preferredHero
+      : Object.values(state.generals)
+          .filter((g) => g.faction === playerFaction && g.status === 'active')
+          .sort((a, b) => b.intellect - a.intellect)[0];
+  const illHeroId = illHero?.id;
   if (
     turn === 5 &&
     illHero &&
-    illHero.faction === playerFaction &&
-    illHero.status === 'active' &&
+    illHeroId &&
     !chrono.triggeredEventIds.includes('genius_illness')
   ) {
     return {

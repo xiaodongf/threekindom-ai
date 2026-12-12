@@ -1,4 +1,4 @@
-import { HERO_BONDS } from './heroes.js';
+import { ALL_HERO_BONDS } from './heroes.js';
 import type {
   FactionId,
   GameState,
@@ -53,7 +53,7 @@ export function getCityGenerals(state: GameState, cityId: string): General[] {
 
 export function getActiveBondsForHeroes(heroIds: string[]): HeroBond[] {
   const set = new Set(heroIds);
-  return Object.values(HERO_BONDS).filter((bond) => {
+  return Object.values(ALL_HERO_BONDS).filter((bond) => {
     const count = bond.memberIds.filter((id) => set.has(id)).length;
     return count >= 2;
   });

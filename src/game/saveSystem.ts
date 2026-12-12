@@ -1,8 +1,9 @@
 import { ASPECT_MAX_LEVEL, DRILL_START, SUPPORT_START } from './cityAspects.js';
 import { CITY_EVENT_KINDS } from './cityEvents.js';
-import { createInitialGenerals } from './data.js';
 import { createDefaultChronoState, createDefaultPlayerProfile } from './engine.js';
+import { ALL_PLAYABLE_FACTIONS } from './factions.js';
 import { GOVERNOR_FOCI, WORKS_PER_LEVEL } from './governors.js';
+import { createMasterHeroCatalog } from './heroes.js';
 import {
   DEFAULT_SCENARIO_ID,
   buildScenarioInitialWorld,
@@ -281,7 +282,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 }
 
 const VALID_SEASONS: Season[] = ['spring', 'summer', 'autumn', 'winter'];
-const VALID_FACTIONS: PlayableFactionId[] = ['wei', 'shu', 'wu'];
+const VALID_FACTIONS: readonly PlayableFactionId[] = ALL_PLAYABLE_FACTIONS;
 const VALID_TABS: SavedRightTab[] = ['city', 'heroes', 'tech', 'advisor', 'diplomacy', 'chronicle'];
 
 function levelOr(value: unknown, fallback: number): number {
@@ -371,10 +372,11 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
   const scenarioDef = scenarioWorld.scenario;
 
   const baseFactions = scenarioWorld.factions;
-  const hydratedFactions: Record<PlayableFactionId, FactionState> = { ...baseFactions };
-  for (const fid of VALID_FACTIONS) {
+  const scenarioFactions = scenarioDef.playableFactions;
+  const hydratedFactions = { ...baseFactions } as Record<PlayableFactionId, FactionState>;
+  for (const fid of scenarioFactions) {
     const savedF = raw.factions[fid];
-    if (isObject(savedF)) {
+    if (isObject(savedF) && baseFactions[fid]) {
       hydratedFactions[fid] = {
         ...baseFactions[fid],
         ...(savedF as Partial<FactionState>),
@@ -400,7 +402,8 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
   }
 
   const baseGenerals = scenarioWorld.generals;
-  const fullGeneralCatalog = scenarioDef.heroPlacements === null ? null : createInitialGenerals();
+  const fullGeneralCatalog =
+    scenarioDef.heroPlacements === null ? null : createMasterHeroCatalog();
   const allowedHeroIds = getScenarioAllowedHeroIds(scenarioDef.id);
   const hydratedGenerals: Record<string, General> = {};
   const hydrateGeneral = (gid: string, baseGen: General, savedG: unknown): General =>
@@ -445,9 +448,9 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
     obj: unknown,
     fallback: Record<PlayableFactionId, number>
   ): Record<PlayableFactionId, number> => {
-    const out: Record<PlayableFactionId, number> = { ...fallback };
+    const out = { ...fallback } as Record<PlayableFactionId, number>;
     if (isObject(obj)) {
-      for (const fid of VALID_FACTIONS) {
+      for (const fid of scenarioFactions) {
         const v = obj[fid];
         if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
           out[fid] = Math.floor(v);
@@ -496,23 +499,20 @@ export function validateAndHydrateGameState(raw: unknown): GameState {
       : {}),
   };
 
-  const baseChrono = createDefaultChronoState();
+  const baseChrono = createDefaultChronoState(scenarioFactions);
   const rawChrono = isObject(raw.chrono) ? raw.chrono : {};
+  const rawRivalTechs = isObject(rawChrono.rivalTechs) ? rawChrono.rivalTechs : {};
+  const hydratedRivalTechs = {} as typeof baseChrono.rivalTechs;
+  for (const fid of scenarioFactions) {
+    hydratedRivalTechs[fid] = Array.isArray(rawRivalTechs[fid])
+      ? (rawRivalTechs[fid] as typeof baseChrono.unlockedTechs)
+      : [];
+  }
   const hydratedChrono = {
     ...baseChrono,
     ...(rawChrono as Partial<typeof baseChrono>),
     unlockedTechs: Array.isArray(rawChrono.unlockedTechs) ? rawChrono.unlockedTechs : [],
-    rivalTechs: {
-      wei: Array.isArray((rawChrono.rivalTechs as Record<string, unknown>)?.wei)
-        ? ((rawChrono.rivalTechs as Record<string, unknown>).wei as typeof baseChrono.unlockedTechs)
-        : [],
-      shu: Array.isArray((rawChrono.rivalTechs as Record<string, unknown>)?.shu)
-        ? ((rawChrono.rivalTechs as Record<string, unknown>).shu as typeof baseChrono.unlockedTechs)
-        : [],
-      wu: Array.isArray((rawChrono.rivalTechs as Record<string, unknown>)?.wu)
-        ? ((rawChrono.rivalTechs as Record<string, unknown>).wu as typeof baseChrono.unlockedTechs)
-        : [],
-    },
+    rivalTechs: hydratedRivalTechs,
     pendingTechCopies: Array.isArray(rawChrono.pendingTechCopies) ? rawChrono.pendingTechCopies : [],
     triggeredEventIds: Array.isArray(rawChrono.triggeredEventIds) ? rawChrono.triggeredEventIds : [],
   };

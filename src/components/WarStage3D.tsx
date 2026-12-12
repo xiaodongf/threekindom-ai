@@ -42,12 +42,10 @@ const paletteOf = (faction: FactionId): { bg: string; trim: string; banner: stri
   const c = FACTION_CLOTH[faction] ?? FACTION_CLOTH.neutral;
   return { bg: c.cloth, trim: c.trim, banner: c.glyph };
 };
-const FACTION_PALETTE: Record<FactionId, { bg: string; trim: string; banner: string }> = {
-  wei: paletteOf('wei'),
-  shu: paletteOf('shu'),
-  wu: paletteOf('wu'),
-  neutral: paletteOf('neutral'),
-};
+const FACTION_PALETTE: Record<FactionId, { bg: string; trim: string; banner: string }> =
+  Object.fromEntries(
+    (Object.keys(FACTION_CLOTH) as FactionId[]).map((fid) => [fid, paletteOf(fid)])
+  ) as Record<FactionId, { bg: string; trim: string; banner: string }>;
 
 function makeFallbackCaptain(template: General, faction: FactionId, side: 'atk' | 'def'): General {
   return {

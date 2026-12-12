@@ -44,6 +44,7 @@ import { TopBar } from './components/TopBar.js';
 import { SeasonBanner } from './components/ui/SeasonBanner.js';
 import type { WarSceneConfig } from './components/WarSceneModal.js';
 import { rivalOrdersForRealmSize } from './game/data.js';
+import { getActiveFactionIds, isPlayableFactionId } from './game/factions.js';
 import {
   advanceSeason,
   applyDiplomacyOutcome,
@@ -384,29 +385,29 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState | null>(() => {
     const params = new URLSearchParams(window.location.search);
     const f = params.get('faction');
-    if (f === 'wei' || f === 'shu' || f === 'wu') {
+    if (isPlayableFactionId(f)) {
       const scenarioParam = params.get('scenario');
-      const loadoutParam = params.get('loadout');
-      return createNewGame(f, undefined, {
-        ...(scenarioParam ? { scenarioId: scenarioParam } : {}),
-        ...(loadoutParam ? { startingTechs: [loadoutParam as TechId] } : {}),
-      });
+      const sc = getScenarioDefinition(scenarioParam);
+      if (sc.playableFactions.includes(f)) {
+        const loadoutParam = params.get('loadout');
+        return createNewGame(f, undefined, {
+          ...(scenarioParam ? { scenarioId: scenarioParam } : {}),
+          ...(loadoutParam ? { startingTechs: [loadoutParam as TechId] } : {}),
+        });
+      }
     }
     return null;
   });
   const [selectedCityId, setSelectedCityId] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     const f = params.get('faction');
-    if (f === 'wei' || f === 'shu' || f === 'wu') {
+    if (isPlayableFactionId(f)) {
       const sc = getScenarioDefinition(params.get('scenario'));
-      if (sc.mode === 'theater_campaign') {
+      if (sc.playableFactions.includes(f)) {
         const preview = createNewGame(f, undefined, { scenarioId: sc.id });
         const owned = Object.values(preview.cities).filter((c) => c.owner === f);
         return (owned.find((c) => c.isCapital) ?? owned[0])?.id ?? null;
       }
-      if (f === 'wei') return 'luoyang';
-      if (f === 'shu') return 'chengdu';
-      if (f === 'wu') return 'jianye';
     }
     return null;
   });
@@ -1928,12 +1929,40 @@ export default function App() {
       return;
     }
 
+    const livingRivals = getActiveFactionIds(gameState).filter(
+      (fid) => fid !== gameState.playerFaction && !gameState.factions[fid].isEliminated
+    );
+    // When >3 rivals are active (e.g. 9-zhuhou early eras), prioritize full LLM turns for the top 3
+    // bordering / largest rivals and run distant minor warlords via fast heuristic so turns stay crisp.
+    const playerCityIds = new Set(
+      Object.values(gameState.cities)
+        .filter((c) => c.owner === gameState.playerFaction)
+        .map((c) => c.id)
+    );
+    const llmPrioritySet = new Set<PlayableFactionId>(
+      livingRivals.length <= 3
+        ? livingRivals
+        : [...livingRivals]
+            .sort((a, b) => {
+              const aCities = Object.values(gameState.cities).filter((c) => c.owner === a);
+              const bCities = Object.values(gameState.cities).filter((c) => c.owner === b);
+              const aBorders = aCities.some((c) => c.neighbors.some((n) => playerCityIds.has(n)))
+                ? 1
+                : 0;
+              const bBorders = bCities.some((c) => c.neighbors.some((n) => playerCityIds.has(n)))
+                ? 1
+                : 0;
+              if (bBorders !== aBorders) return bBorders - aBorders;
+              return bCities.length - aCities.length;
+            })
+            .slice(0, 3)
+    );
     const rivalOrders: RivalOrder[] = [];
-    for (const fid of ['wei', 'shu', 'wu'] as PlayableFactionId[]) {
-      if (fid === gameState.playerFaction || gameState.factions[fid].isEliminated) continue;
+    for (const fid of livingRivals) {
       const held = Object.values(gameState.cities).filter((c) => c.owner === fid).length;
+      const useLlmPrimary = llmPrioritySet.has(fid);
       for (let n = 0; n < rivalOrdersForRealmSize(held); n++) {
-        rivalOrders.push({ faction: fid, byStaff: n > 0 });
+        rivalOrders.push({ faction: fid, byStaff: !useLlmPrimary || n > 0 });
       }
     }
     await runEndTurnPipeline(gameState, rivalOrders, []);

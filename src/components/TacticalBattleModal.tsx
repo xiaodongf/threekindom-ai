@@ -65,6 +65,7 @@ import type {
 import type { FactionId, GameState, Language, LocalizedText } from '../game/types.js';
 import { tLoc } from '../i18n/translations.js';
 import { battleAudio } from '../utils/battleAudio.js';
+import { FACTION_UI } from '../utils/factionPalette.js';
 import { DuelModal } from './DuelModal.js';
 import { TacticalBoardCanvas } from './tactical/TacticalBoardCanvas.js';
 import { ThreatLines, type ThreatLine } from './tactical/ThreatLines.js';
@@ -93,12 +94,32 @@ interface TacticalBattleModalProps {
   onComplete: (outcome: TacticalBattleOutcome) => void;
 }
 
-const FACTION_RING: Record<FactionId, { ring: string; bg: string; badge: string; text: string }> = {
-  wei: { ring: '#60a5fa', bg: '#1d4ed8', badge: '魏', text: 'text-blue-300' },
-  shu: { ring: '#34d399', bg: '#047857', badge: '蜀', text: 'text-emerald-300' },
-  wu: { ring: '#fb7185', bg: '#be123c', badge: '吴', text: 'text-rose-300' },
-  neutral: { ring: '#cbd5e1', bg: '#475569', badge: '群', text: 'text-slate-300' },
+const FACTION_TEXT_CLASS: Record<FactionId, string> = {
+  wei: 'text-blue-300',
+  shu: 'text-emerald-300',
+  wu: 'text-rose-300',
+  yuan: 'text-amber-300',
+  dong: 'text-purple-300',
+  lubu: 'text-pink-300',
+  liubiao: 'text-teal-300',
+  yuanshu: 'text-lime-300',
+  mateng: 'text-orange-300',
+  liuzhang: 'text-indigo-300',
+  neutral: 'text-slate-300',
 };
+
+const FACTION_RING: Record<FactionId, { ring: string; bg: string; badge: string; text: string }> =
+  Object.fromEntries(
+    (Object.keys(FACTION_UI) as FactionId[]).map((fid) => [
+      fid,
+      {
+        ring: FACTION_UI[fid].rim,
+        bg: FACTION_UI[fid].plinth,
+        badge: FACTION_UI[fid].badge,
+        text: FACTION_TEXT_CLASS[fid],
+      },
+    ])
+  ) as Record<FactionId, { ring: string; bg: string; badge: string; text: string }>;
 
 const KEY_STEP: Record<string, GridCoord> = {
   ArrowLeft: { row: 0, col: -1 },

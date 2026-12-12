@@ -20,9 +20,10 @@ import {
   getFactionCities,
   getFactionPrisoners,
 } from '../game/engine.js';
-import { HERO_BONDS } from '../game/heroes.js';
+import { ALL_HERO_BONDS } from '../game/heroes.js';
 import type { GameState, General, HeroEncounterMode, Language } from '../game/types.js';
 import { tLoc } from '../i18n/translations.js';
+import { FACTION_UI } from '../utils/factionPalette.js';
 import { parallaxProps } from '../utils/parallax.js';
 import { HeroAvatar } from './HeroAvatar.js';
 import { Seal } from './ui/Seal.js';
@@ -120,7 +121,7 @@ export function HeroesPanel({
 
     const otherCities = ownedCities.filter((c) => c.id !== hero.cityId);
     const chosenDest = relocateTarget[hero.id] || otherCities[0]?.id || '';
-    const bonds = hero.bondIds.map((id) => HERO_BONDS[id]).filter(Boolean);
+    const bonds = hero.bondIds.map((id) => ALL_HERO_BONDS[id]).filter(Boolean);
     const heroFaction = hero.faction === 'neutral' ? undefined : state.factions[hero.faction];
 
     return (
@@ -159,14 +160,7 @@ export function HeroesPanel({
               {hero.status !== 'executed' && (
                 <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
                   {[0, 1, 2, 3].map((m) => {
-                    const moteColor =
-                      hero.faction === 'wei'
-                        ? 'rgba(210, 228, 255, 0.8)'
-                        : hero.faction === 'shu'
-                          ? 'rgba(176, 236, 194, 0.78)'
-                          : hero.faction === 'wu'
-                            ? 'rgba(255, 170, 118, 0.82)'
-                            : 'rgba(232, 209, 153, 0.75)';
+                    const ui = FACTION_UI[hero.faction] ?? FACTION_UI.neutral;
                     return (
                       <span
                         key={m}
@@ -177,9 +171,9 @@ export function HeroesPanel({
                             top: `${24 + (m % 2) * 26}%`,
                             width: '3px',
                             height: '3px',
-                            background: moteColor,
-                            '--mote-dx': `${hero.faction === 'wei' ? -10 + m * 5 : 10 + m * 4}px`,
-                            '--mote-dy': `${hero.faction === 'wei' ? 42 : -44}px`,
+                            background: ui.moteColor,
+                            '--mote-dx': `${ui.moteDy > 0 ? -10 + m * 5 : 10 + m * 4}px`,
+                            '--mote-dy': `${ui.moteDy}px`,
                             '--mote-dur': `${6.2 + m * 0.9}s`,
                             '--mote-delay': `${-m * 1.4}s`,
                             '--mote-alpha': 0.5,

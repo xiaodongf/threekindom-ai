@@ -640,8 +640,9 @@ export function TopBar({
               <Globe className="w-3.5 h-3.5 text-amber-300" />
               <span className="font-mono text-[11px] hidden sm:inline">#{activeMpRoom.code}</span>
               <span className="flex items-center gap-0.5">
-                {(['wei', 'shu', 'wu'] as PlayableFactionId[]).map((f) => {
+                {(Object.keys(activeMpRoom.seats) as PlayableFactionId[]).map((f) => {
                   const s = activeMpRoom.seats[f];
+                  if (!s) return null;
                   return (
                     <span
                       key={f}

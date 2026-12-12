@@ -13,6 +13,7 @@ import type {
 } from '../game/types.js';
 import { TERRAIN_TEXT, tLoc } from '../i18n/translations.js';
 import { battleAudio } from '../utils/battleAudio.js';
+import { FACTION_UI } from '../utils/factionPalette.js';
 import { HeroAvatar } from './HeroAvatar.js';
 import { Art } from './ui/Art.js';
 import { CountUp } from './ui/CountUp.js';
@@ -63,12 +64,13 @@ interface WarSceneModalProps {
   onFinish: () => void;
 }
 
-const FACTION_COLOR: Record<FactionId, { main: string; light: string; dark: string }> = {
-  wei: { main: '#4c78a8', light: '#b9d0e6', dark: '#1d4ed8' },
-  shu: { main: '#438554', light: '#add4b6', dark: '#047857' },
-  wu: { main: '#c2432f', light: '#edb3a5', dark: '#84281c' },
-  neutral: { main: '#a8a29e', light: '#e7e5e4', dark: '#57534e' },
-};
+const FACTION_COLOR: Record<FactionId, { main: string; light: string; dark: string }> =
+  Object.fromEntries(
+    (Object.keys(FACTION_UI) as FactionId[]).map((fid) => [
+      fid,
+      { main: FACTION_UI[fid].fill, light: FACTION_UI[fid].stroke, dark: FACTION_UI[fid].roofDark },
+    ])
+  ) as Record<FactionId, { main: string; light: string; dark: string }>;
 
 interface UnitDot {
   x: number;

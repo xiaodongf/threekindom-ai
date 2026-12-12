@@ -1,3 +1,4 @@
+import { createEarlyEraHeroes } from './heroesEarly.js';
 import { createExpansionHeroes } from './heroesExpansion.js';
 import type { General, HeroBond } from './types.js';
 
@@ -180,14 +181,75 @@ export const HERO_BONDS: Record<string, HeroBond> = {
   },
 };
 
-/**
- * The full roster: the original thirty-six plus the commanders of the cities added with the
- * 32-city map. Every general's `bondIds` is completed from HERO_BONDS, so a bond only has to be
- * declared once.
- */
-export function createInitialHeroes(): Record<string, General> {
-  const roster: Record<string, General> = { ...createCoreHeroes(), ...createExpansionHeroes() };
-  for (const bond of Object.values(HERO_BONDS)) {
+/** Additional bonds involving early-stage 190/194/200 AD warlords & commanders. */
+export const EARLY_HERO_BONDS: Record<string, HeroBond> = {
+  xiliang_clan: {
+    id: 'xiliang_clan',
+    name: { en: 'Xiliang Iron Blood', zh: '马氏西凉军' },
+    desc: {
+      en: 'Ma Teng, Ma Chao, Han Sui & Pang De riding together: +18% shock combat power.',
+      zh: '马腾、马超、韩遂、庞德任意两人以上并辔冲阵：战力 +18%。',
+    },
+    memberIds: ['mateng', 'machao', 'hansui', 'pangde'],
+    combatBonus: 0.18,
+    loyaltyBonus: 4,
+  },
+  hebei_twins: {
+    id: 'hebei_twins',
+    name: { en: 'Twin Pillars of Hebei', zh: '河北双雄' },
+    desc: {
+      en: 'Yan Liang & Wen Chou (with Yuan Shao or Tian Feng): +20% vanguard assault power.',
+      zh: '颜良、文丑并肩冲阵（或与袁绍、田丰同城）：战力 +20%。',
+    },
+    memberIds: ['yuanshao', 'yanliang', 'wenchou', 'tianfeng'],
+    combatBonus: 0.2,
+    loyaltyBonus: 4,
+  },
+  jiangdong_tigers: {
+    id: 'jiangdong_tigers',
+    name: { en: 'Tigers of Jiangdong', zh: '江东虎父子' },
+    desc: {
+      en: 'Sun Jian, Sun Ce & Zhou Yu together: +22% conquering momentum & loyalty.',
+      zh: '孙坚、孙策、周瑜任意两人以上同阵：破竹之势，战力 +22%。',
+    },
+    memberIds: ['sunjian', 'sunce', 'zhouyu'],
+    combatBonus: 0.22,
+    loyaltyBonus: 5,
+  },
+  flying_camp_breakers: {
+    id: 'flying_camp_breakers',
+    name: { en: 'Flying General & Camp-Breakers', zh: '飞将陷阵' },
+    desc: {
+      en: 'Lü Bu, Gao Shun, Zhang Liao & Chen Gong together: +20% combat fury.',
+      zh: '吕布、高顺、张辽、陈宫任意两人以上同阵：战力 +20%。',
+    },
+    memberIds: ['lubu', 'gaoshun', 'zhangliao', 'chengong'],
+    combatBonus: 0.2,
+    loyaltyBonus: 4,
+  },
+  sili_tyrants: {
+    id: 'sili_tyrants',
+    name: { en: 'Iron Court of Sili', zh: '西凉相国府' },
+    desc: {
+      en: 'Dong Zhuo, Hua Xiong, Li Ru & Jia Xu together: +18% ruthless combat coordination.',
+      zh: '董卓、华雄、李儒、贾诩任意两人以上同阵：战力 +18%。',
+    },
+    memberIds: ['dongzhuo', 'huaxiong', 'liru', 'jiaxu'],
+    combatBonus: 0.18,
+    loyaltyBonus: 3,
+  },
+};
+
+export const ALL_HERO_BONDS: Record<string, HeroBond> = {
+  ...HERO_BONDS,
+  ...EARLY_HERO_BONDS,
+};
+
+function attachBonds(
+  roster: Record<string, General>,
+  bonds: Record<string, HeroBond>
+): Record<string, General> {
+  for (const bond of Object.values(bonds)) {
     for (const id of bond.memberIds) {
       const hero = roster[id];
       if (hero && !hero.bondIds.includes(bond.id)) {
@@ -196,6 +258,29 @@ export function createInitialHeroes(): Record<string, General> {
     }
   }
   return roster;
+}
+
+/**
+ * The 214 AD Grand Campaign roster: the original thirty-six plus the commanders of the cities
+ * added with the 32-city map. Every general's `bondIds` is completed from HERO_BONDS.
+ */
+export function createInitialHeroes(): Record<string, General> {
+  return attachBonds({ ...createCoreHeroes(), ...createExpansionHeroes() }, HERO_BONDS);
+}
+
+/**
+ * Full master catalog across every era (214 AD roster + early-stage 190/194/200 AD legends).
+ * Used by scenarios with explicit `heroPlacements`, reinforcement waves, and portrait generation.
+ */
+export function createMasterHeroCatalog(): Record<string, General> {
+  return attachBonds(
+    {
+      ...createCoreHeroes(),
+      ...createExpansionHeroes(),
+      ...createEarlyEraHeroes(),
+    },
+    ALL_HERO_BONDS
+  );
 }
 
 function createCoreHeroes(): Record<string, General> {

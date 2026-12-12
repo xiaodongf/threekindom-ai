@@ -1,5 +1,6 @@
 import { ASPECT_MAX_LEVEL } from './cityAspects.js';
 import { cityWorksRateMultiplier } from './citySpecialties.js';
+import { getFactionModifiers } from './factions.js';
 import { getCityGenerals } from './queries.js';
 import type {
   City,
@@ -158,7 +159,8 @@ export function governorPlanOf(state: GameState, cityId: string): GovernorPlan |
     const score = task === 'drill' ? city.drill : city.support;
     seasonsLeft = idle ? 0 : Math.ceil((GOVERNOR_SCORE_CEILING - score) / rate);
   } else {
-    rate = Math.round(worksPerSeason(skill) * cityWorksRateMultiplier(city));
+    const factionSpeed = getFactionModifiers(city.owner).governorSpeedMult;
+    rate = Math.round(worksPerSeason(skill) * cityWorksRateMultiplier(city) * factionSpeed);
     works = city.works?.[task] ?? 0;
     seasonsLeft = idle ? 0 : Math.ceil((WORKS_PER_LEVEL - works) / rate);
   }

@@ -67,8 +67,10 @@ export const PaintedAtlasLand = memo(function PaintedAtlasLand({ cities, faction
   }, [cities, borderClips]);
   const realmLabels = useMemo(() => {
     const list = Object.values(cities);
-    const minCitiesForLabel = scenarioDef.mode === 'theater_campaign' ? 2 : 3;
-    return (['wei', 'shu', 'wu'] as const).flatMap(id => {
+    const activeIds = Object.keys(factions) as Array<keyof typeof factions>;
+    const minCitiesForLabel =
+      scenarioDef.mode === 'theater_campaign' || activeIds.length > 3 ? 2 : 3;
+    return activeIds.flatMap(id => {
       const owned = list.filter(city => city.owner === id);
       if (owned.length < minCitiesForLabel) return [];
       const mx = owned.reduce((sum, city) => sum + city.x, 0)/owned.length;
@@ -83,7 +85,7 @@ export const PaintedAtlasLand = memo(function PaintedAtlasLand({ cities, faction
       }
       return best===-Infinity ? [] : [{id,...point}];
     });
-  },[cities, scenarioDef.mode]);
+  },[cities, factions, scenarioDef.mode]);
   const bounds = scenarioDef.mapFocus?.bounds;
   return <g pointerEvents="none">
     <defs>

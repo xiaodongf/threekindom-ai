@@ -16,18 +16,19 @@ import {
   HERO_DUEL_PROFILES,
   HORSE_COAT_PALETTES,
 } from './heroDuelProfiles.js';
-import { createInitialHeroes } from './heroes.js';
+import { createInitialHeroes, createMasterHeroCatalog } from './heroes.js';
 
 describe('3D Cavalry Duel Roster & Choreography', () => {
   const heroes = createInitialHeroes();
+  const allHeroes = createMasterHeroCatalog();
 
-  it('provides an explicit mounted Three Kingdoms visual profile for every hero', () => {
-    const heroIds = Object.keys(heroes);
-    expect(heroIds.length).toBeGreaterThanOrEqual(55);
+  it('provides an explicit mounted Three Kingdoms visual profile for every hero across all eras', () => {
+    const heroIds = Object.keys(allHeroes);
+    expect(heroIds.length).toBeGreaterThanOrEqual(73);
 
     for (const id of heroIds) {
       expect(HERO_DUEL_PROFILES[id], `Missing duel profile for ${id}`).toBeDefined();
-      const profile = getHeroDuelProfile(heroes[id]);
+      const profile = getHeroDuelProfile(allHeroes[id]);
       expect(HORSE_COAT_PALETTES[profile.horseCoat]).toBeDefined();
       expect(profile.horseName.en.length).toBeGreaterThan(0);
       expect(profile.horseName.zh.length).toBeGreaterThan(0);

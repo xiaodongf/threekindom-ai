@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PROVINCES, PROVINCE_ORDER } from '../game/data.js';
+import { getActiveFactionIds } from '../game/factions.js';
 import {
   CITY_SPECIALTIES,
   canScoutCityDetails,
@@ -24,6 +25,7 @@ import type {
   ProvinceId,
 } from '../game/types.js';
 import { tLoc } from '../i18n/translations.js';
+import { FACTION_UI } from '../utils/factionPalette.js';
 import { prefersReducedMotion } from '../utils/motion.js';
 import { getQuality, useQualityTier } from '../utils/quality.js';
 import { DisposeBag } from './duel/duelGeometry3D.js';
@@ -77,14 +79,13 @@ interface WebGLStrategyMapProps {
   onWebGLFallback?: () => void;
 }
 
-const FACTION_CSS: Record<FactionId, string> = {
-  wei: '#4c78a8',
-  shu: '#438554',
-  wu: '#c2432f',
-  neutral: '#9a8f78',
-};
+const FACTION_CSS: Record<FactionId, string> = Object.fromEntries(
+  (Object.keys(FACTION_UI) as FactionId[]).map((fid) => [fid, FACTION_UI[fid].fill])
+) as Record<FactionId, string>;
 
-const FACTION_BADGE: Record<FactionId, string> = { wei: '魏', shu: '蜀', wu: '吴', neutral: '群' };
+const FACTION_BADGE: Record<FactionId, string> = Object.fromEntries(
+  (Object.keys(FACTION_UI) as FactionId[]).map((fid) => [fid, FACTION_UI[fid].badge])
+) as Record<FactionId, string>;
 
 const MARCH_SECONDS = 1.4;
 /**
@@ -1220,9 +1221,10 @@ export function WebGLStrategyMap({
   const isTheater = scenarioDef.mode === 'theater_campaign';
   const objectiveCitySet = new Set(scenarioDef.victory.objectiveCityIds);
   // Who holds how many cities of each province: the line under a province's name
+  const activeWithNeutral: FactionId[] = [...getActiveFactionIds(state), 'neutral'];
   const holdings = PROVINCE_ORDER.map((id) => {
     const inProvince = cities.filter((c) => c.province === id);
-    const counts = (['wei', 'shu', 'wu', 'neutral'] as FactionId[])
+    const counts = activeWithNeutral
       .map((fid) => ({ fid, n: inProvince.filter((c) => c.owner === fid).length }))
       .filter((row) => row.n > 0);
     return { id, counts, total: inProvince.length };

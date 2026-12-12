@@ -33,6 +33,7 @@ import {
   supportRestingLevel,
 } from '../game/cityAspects.js';
 import { ACTION_COSTS, PROVINCES } from '../game/data.js';
+import { getFactionModifiers } from '../game/factions.js';
 import { CITY_EVENT_KINDS } from '../game/cityEvents.js';
 import {
   GOVERNOR_FOCI,
@@ -330,14 +331,14 @@ export function CityView({
   const landmark = getCityLandmark(city.id);
   const activeSpec = city.specialty ? CITY_SPECIALTIES[city.specialty] : undefined;
 
-  const recruitGold =
-    state.playerFaction === 'wei' ? Math.round(ACTION_COSTS.recruitGold * 0.85) : ACTION_COSTS.recruitGold;
+  const playerTraits = getFactionModifiers(state.playerFaction);
+  const recruitGold = Math.round(ACTION_COSTS.recruitGold * playerTraits.recruitGoldMult);
   const recruitFood = cityRecruitFoodCost(city);
   const farmGold = cityEconomyOrderGoldCost(city, 'farming');
   const tradeGold = cityEconomyOrderGoldCost(city, 'trade');
   const rawDrillHere = cityRawLevyDrill(city);
   const bestCharisma = generals.reduce((max, g) => Math.max(max, g.charisma), 60);
-  const levy = levySizeOf(city, bestCharisma);
+  const levy = Math.round(levySizeOf(city, bestCharisma) * playerTraits.levySizeMult);
   const drillAfterLevy = mixDrill(city.troops, city.drill, levy, rawDrillHere);
   const drillmaster = [...generals].sort((a, b) => b.command - a.command)[0];
   const drillGain = DRILL_ORDER_GAIN + drillOfficerBonus(drillmaster?.command ?? 0);

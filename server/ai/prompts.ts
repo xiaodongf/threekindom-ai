@@ -6,6 +6,7 @@ import type {
   PlayableFactionId,
 } from '../../src/game/types.js';
 import { VICTORY_CITY_TARGET } from '../../src/game/data.js';
+import { getActiveFactionIds } from '../../src/game/factions.js';
 import {
   computeScenarioScoreboard,
   formatScenarioDateLabel,
@@ -22,13 +23,41 @@ const RULER_PERSONAS: Record<PlayableFactionId, { en: string; zh: string }> = {
     zh: '刘备：仁德宽厚、志在兴复汉室。对能救苍生、护结义兄弟的奇谋深怀敬意。',
   },
   wu: {
-    en: 'Sun Quan (孙权): Shrewd, proud lord of Jiangdong and the Yangtze riverfront. Watches northern ambitions and naval balance with eagle eyes.',
-    zh: '孙权：坐断东南、老成持重的江东之主。最重长江水师与江东尊严。',
+    en: 'House of Sun (孙氏江东): Proud, fierce guardians of Jiangdong and the Yangtze riverfront — bold in battle and protective of southern autonomy.',
+    zh: '江东孙氏（孙坚/孙策/孙权）：豪迈果决、坐断东南的江东霸主，最重长江水师与江东尊严。',
+  },
+  yuan: {
+    en: 'Yuan Shao (袁绍): Aristocratic Hegemon of Hebei ("Four Generations of Three Excellencies"). Proud of noble lineage, commands vast northern armies, values dignity and grand prestige.',
+    zh: '袁绍：四世三公、名满海内的河北盟主。自矜出身尊贵与兵甲天下第一，重名望与大局威仪。',
+  },
+  dong: {
+    en: 'Dong Zhuo (董卓): Ruthless, domineering Xiliang warlord who seized the imperial capital. Respects raw power, harsh realism, and iron control above Confucian moralizing.',
+    zh: '董卓：残暴霸道的西凉太师。唯崇铁腕武力与权势实利，轻视儒生空谈，对阴谋刺杀高度警觉。',
+  },
+  lubu: {
+    en: 'Lü Bu (吕布): The peerless Flying General of the age. Boastful, fearless, hungry for martial glory and gold, quick to anger and scornful of weak schemers.',
+    zh: '吕布：天下无双的飞将温侯。桀骜狂傲、唯重盖世武勇与眼前厚利，最鄙懦弱鼠辈。',
+  },
+  liubiao: {
+    en: 'Liu Biao (刘表): Cultured Han-clan Governor of Jingzhou. Scholarly, cautious, protective of Jingzhou’s peace and river arteries, preferring measured statecraft over reckless gambles.',
+    zh: '刘表：儒雅持重的荆州牧与汉室宗亲。重视荆襄文教与江汉稳固，言谈温文而暗守疆土。',
+  },
+  yuanshu: {
+    en: 'Yuan Shu (袁术): Lavish, haughty aristocratic warlord of Nanyang and Huainan. Proud of his wealth and imperial ambitions, contemptuous of rivals he views as beneath his birth.',
+    zh: '袁术：骄奢自负的淮南名门诸侯。仗府库丰盈与玉玺天命自居，言辞倨傲、志在称尊。',
+  },
+  mateng: {
+    en: 'Ma Teng (马腾): Rugged Xiliang cavalry patriarch descended from General Ma Yuan. Blunt, honorable, fiercely loyal to the Han throne and proud of his western iron riders.',
+    zh: '马腾：伏波将军之后的西凉铁骑统帅。豪爽刚毅、心怀汉室大义，以关西精骑之勇自豪。',
+  },
+  liuzhang: {
+    en: 'Liu Yan / Liu Zhang (刘焉/刘璋): Protective Han-clan rulers of mountainous Yizhou. Guarded, defensive, deeply attached to Shu’s prosperity and wary of ambitious outsiders.',
+    zh: '益州刘氏（刘焉/刘璋）：据守天府之国的巴蜀牧守。性格谨慎守成、重安民固关，对外来强敌深怀戒意。',
   },
 };
 
 export function summarizeGameStateForAI(state: GameState, lang: Language): string {
-  const factionLines = (['wei', 'shu', 'wu'] as PlayableFactionId[]).map((fid) => {
+  const factionLines = getActiveFactionIds(state).map((fid) => {
     const f = state.factions[fid];
     const owned = Object.values(state.cities).filter((c) => c.owner === fid);
     const totalTroops = owned.reduce((s, c) => s + c.troops, 0);

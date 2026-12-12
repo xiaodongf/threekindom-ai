@@ -1,5 +1,6 @@
 import { isMythLook } from '../../utils/artLook.js';
 import * as THREE from 'three';
+import { ALL_PLAYABLE_FACTIONS } from '../../game/factions.js';
 import { FACTION_PIGMENT } from '../../utils/factionPalette.js';
 import { MAP_HEIGHT, MAP_WIDTH } from '../../game/mapGeo.js';
 import type { FactionId } from '../../game/types.js';
@@ -29,8 +30,13 @@ export interface CityRing {
 
 /** Realm colours as mineral pigments, shared with the other 3D scenes. */
 export { FACTION_PIGMENT };
+/** Fixed-size shader palette capacity (`neutral` + up to 11 playable zhuhous). */
+const MAX_SHADER_FACTIONS = 12;
+const SHADER_FACTION_ORDER: readonly FactionId[] = ['neutral', ...ALL_PLAYABLE_FACTIONS];
 /** The shader knows each realm by this number; index 0 is unclaimed ground. */
-export const FACTION_INDEX: Record<FactionId, number> = { neutral: 0, wei: 1, shu: 2, wu: 3 };
+export const FACTION_INDEX: Record<FactionId, number> = Object.fromEntries(
+  SHADER_FACTION_ORDER.map((fid, idx) => [fid, idx])
+) as Record<FactionId, number>;
 
 const VERT = /* glsl */ `
 uniform sampler2D uHeight;
@@ -72,7 +78,7 @@ uniform int uRingCount;
 uniform float uLevel;
 uniform float uMyth;
 uniform float uFocusProvince;
-uniform vec3 uFaction[4];
+uniform vec3 uFaction[${MAX_SHADER_FACTIONS}];
 // Baked sunlight and open sky (terrainLight.ts): rg with the cities standing, ba bare land;
 // uLightOn 0 leaves them out
 uniform sampler2D uLight;
@@ -112,7 +118,7 @@ float fbm(vec2 p) {
 }
 
 vec3 factionColor(float idx) {
-  return uFaction[int(clamp(idx, 0.0, 3.0) + 0.5)];
+  return uFaction[int(clamp(idx, 0.0, ${(MAX_SHADER_FACTIONS - 1).toFixed(1)}) + 0.5)];
 }
 
 void main() {
@@ -440,9 +446,10 @@ export function buildMapTerrain(
         uLightOn: { value: 0 },
         uLinearOut: { value: 0 },
         uFaction: {
-          value: (['neutral', 'wei', 'shu', 'wu'] as FactionId[]).map((f) =>
-            new THREE.Color(FACTION_PIGMENT[f]).convertLinearToSRGB()
-          ),
+          value: Array.from({ length: MAX_SHADER_FACTIONS }, (_, idx) => {
+            const fid = SHADER_FACTION_ORDER[idx] ?? 'neutral';
+            return new THREE.Color(FACTION_PIGMENT[fid]).convertLinearToSRGB();
+          }),
         },
       },
     })

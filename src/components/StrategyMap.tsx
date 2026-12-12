@@ -15,6 +15,7 @@ import {
   getCityWanderingHeroes,
   getStrikeableEnemyCityIds,
 } from '../game/engine.js';
+import { getActiveFactionIds } from '../game/factions.js';
 import { getScenarioDefinition } from '../game/scenarios/registry.js';
 import {
   CONTOUR_PATHS,
@@ -39,6 +40,7 @@ import type {
 } from '../game/types.js';
 import { TERRAIN_TEXT, tLoc } from '../i18n/translations.js';
 import { useArtLook, useVisualTheme } from '../utils/artLook.js';
+import { FACTION_UI } from '../utils/factionPalette.js';
 import { PaintedAtlasCities, PaintedAtlasLand, type MapCameraPosition } from './map/PaintedAtlas.js';
 import './map/paintedAtlas.css';
 import { MapAtmosphereCanvas } from './MapAtmosphereCanvas.js';
@@ -92,36 +94,7 @@ const FACTION_PALETTE: Record<
     stroke: string;
     badge: string;
   }
-> = {
-  wei: {
-    fill: '#4c78a8',
-    roofLight: '#6a94c2',
-    roofDark: '#2d4a6c',
-    stroke: '#b9d0e6',
-    badge: '魏',
-  },
-  shu: {
-    fill: '#438554',
-    roofLight: '#5c9f6e',
-    roofDark: '#295436',
-    stroke: '#add4b6',
-    badge: '蜀',
-  },
-  wu: {
-    fill: '#c2432f',
-    roofLight: '#d4614c',
-    roofDark: '#84281c',
-    stroke: '#edb3a5',
-    badge: '吴',
-  },
-  neutral: {
-    fill: '#968a73',
-    roofLight: '#c9bda2',
-    roofDark: '#4c4438',
-    stroke: '#d9cdb2',
-    badge: '群',
-  },
-};
+> = FACTION_UI;
 
 const ELEVATION_STYLE: Record<
   (typeof ELEVATION_ZONES)[number]['kind'],
@@ -369,9 +342,12 @@ export function StrategyMap({
     <div data-painted-scene={painted ? "atlas" : undefined} className={`absolute inset-0 map-table overflow-hidden ${painted ? 'river-atlas' : ''}`}>
       {/* Map tools float over the table; the map itself owns the space */}
       <div className="absolute top-2.5 inset-x-3 z-30 flex flex-wrap items-start justify-between gap-2 text-xs pointer-events-none">
-        <div className="pointer-events-auto ink-panel rounded-md px-3 py-1.5 flex flex-wrap items-center gap-3">
-          {(['wei', 'shu', 'wu', 'neutral'] as FactionId[]).map((fid) => {
+        <div className="pointer-events-auto ink-panel rounded-md px-3 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 max-w-[72%]">
+          {([...getActiveFactionIds(state), 'neutral'] as FactionId[]).map((fid) => {
             const count = cities.filter((c) => c.owner === fid).length;
+            if (count === 0 && fid !== state.playerFaction && getActiveFactionIds(state).length > 3) {
+              return null;
+            }
             const label =
               fid === 'neutral'
                 ? lang === 'zh'

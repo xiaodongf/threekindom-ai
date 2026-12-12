@@ -5,7 +5,8 @@ import {
   cityRiverDefenseBonus,
   cityStagingAtkBonuses,
 } from './citySpecialties.js';
-import { HERO_BONDS } from './heroes.js';
+import { getFactionModifiers, getFactionOrCatalog } from './factions.js';
+import { ALL_HERO_BONDS } from './heroes.js';
 import { factionHasTech, getChronoInsightBonus, getCityGenerals } from './queries.js';
 import type {
   ArtOfWarPrincipleTag,
@@ -583,8 +584,10 @@ export function createTacticalBattle(
   const defMedicine = factionHasTech(gameState, defFaction, 'medicine');
 
   const atkNavalCapable =
-    config.attackerFaction === 'wu' || atkSteamship || Boolean(config.isRiverStrike);
-  const defNavalCapable = defFaction === 'wu' || defSteamship;
+    getFactionModifiers(config.attackerFaction).navalCapable ||
+    atkSteamship ||
+    Boolean(config.isRiverStrike);
+  const defNavalCapable = getFactionModifiers(defFaction).navalCapable || defSteamship;
 
   // Resolve Attacker Heroes (lead, deputy, plus optional extra general from staging city)
   const stagingHeroes = getCityGenerals(gameState, config.fromCityId);
@@ -942,7 +945,7 @@ export function getActiveUnitBond(
   if (!hero || hero.bondIds.length === 0) return undefined;
   let best: HeroBond | undefined;
   for (const bondId of hero.bondIds) {
-    const bond = HERO_BONDS[bondId];
+    const bond = ALL_HERO_BONDS[bondId];
     if (!bond) continue;
     const comradeNearby = state.units.some(
       (other) =>
@@ -1403,21 +1406,39 @@ export function previewAttack(
       positive: true,
     });
   }
-  if (attacker.faction === 'shu' && attacker.heroId) {
-    atkMult += 0.1;
+  const atkTraits = getFactionModifiers(attacker.faction);
+  const defTraits = getFactionModifiers(defender.faction);
+  if (atkTraits.heroLedAtkBonus > 0 && attacker.heroId) {
+    atkMult += atkTraits.heroLedAtkBonus;
+    const fac = attacker.faction !== 'neutral' ? getFactionOrCatalog(undefined, attacker.faction) : null;
     principles.push({
-      id: 'trait_shu_valor',
-      label: { en: 'Shu Benevolent Valor', zh: '蜀汉仁德精兵' },
-      value: '+10% ATK',
+      id: `trait_${attacker.faction}_valor`,
+      label: fac ? fac.traitName : { en: 'General Valor', zh: '名将威望' },
+      value: `+${Math.round(atkTraits.heroLedAtkBonus * 100)}% ATK`,
       positive: true,
     });
   }
-  if (defender.side === 'defender' && defender.faction === 'shu' && state.cityTerrain === 'mountain') {
-    defMult += 0.12;
+  if (
+    attacker.side === 'attacker' &&
+    atkTraits.cavalryAssaultBonus > 0 &&
+    (tactic === 'assault' || attacker.unitClass === 'cavalry')
+  ) {
+    atkMult += atkTraits.cavalryAssaultBonus;
+    const fac = attacker.faction !== 'neutral' ? getFactionOrCatalog(undefined, attacker.faction) : null;
     principles.push({
-      id: 'trait_shu_mountain',
-      label: { en: 'Shu Mountain Defense', zh: '蜀道山险' },
-      value: '+12% DEF',
+      id: `trait_${attacker.faction}_cavalry`,
+      label: fac ? fac.traitName : { en: 'Shock Cavalry', zh: '铁骑突击' },
+      value: `+${Math.round(atkTraits.cavalryAssaultBonus * 100)}% ATK`,
+      positive: true,
+    });
+  }
+  if (defender.side === 'defender' && defTraits.mountainDefBonus > 0 && state.cityTerrain === 'mountain') {
+    defMult += defTraits.mountainDefBonus;
+    const fac = defender.faction !== 'neutral' ? getFactionOrCatalog(undefined, defender.faction) : null;
+    principles.push({
+      id: `trait_${defender.faction}_mountain`,
+      label: fac ? fac.traitName : { en: 'Mountain Defense', zh: '山险固守' },
+      value: `+${Math.round(defTraits.mountainDefBonus * 100)}% DEF`,
       positive: false,
     });
   }
@@ -1940,12 +1961,14 @@ export function calculateStratagemSuccess(
       positive: true,
     });
   }
-  if (stratagemId === 'fire_attack' && caster.faction === 'wu') {
-    bonus += 12;
+  const casterFireBonus = getFactionModifiers(caster.faction).fireAttackBonus;
+  if (stratagemId === 'fire_attack' && casterFireBonus > 0) {
+    const pct = Math.round(casterFireBonus * 60);
+    bonus += pct;
     factors.push({
-      id: 'trait_wu_fire',
-      label: { en: 'Wu Fire Mastery', zh: '东吴火攻之利' },
-      value: '+12%',
+      id: `trait_${caster.faction}_fire`,
+      label: { en: 'Fire Mastery', zh: '火攻之利' },
+      value: `+${pct}%`,
       positive: true,
     });
   }
@@ -2057,7 +2080,7 @@ export function previewFireAttackHits(
   const windMult = upwindAligned ? 1.25 : 1.0;
   // Wu's fire mastery makes the flames bite 20% harder; the size of the squad setting them matters
   // too, as far as the frontage lets it bring its fire to bear on a stretch of wall.
-  const fireMastery = caster.faction === 'wu' ? 1.2 : 1.0;
+  const fireMastery = 1 + getFactionModifiers(caster.faction).fireAttackBonus;
 
   const hits: Array<{ unit: TacticalUnit; damage: number; onPrimary: boolean }> = [];
   for (const u of state.units) {

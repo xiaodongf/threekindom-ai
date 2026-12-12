@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FactionId, General } from '../game/types.js';
+import { FACTION_UI } from '../utils/factionPalette.js';
 import { Art } from './ui/Art.js';
 
 interface HeroAvatarProps {
@@ -9,12 +10,9 @@ interface HeroAvatarProps {
   className?: string;
 }
 
-const FACTION_RING: Record<FactionId, string> = {
-  wei: 'border-[#4c78a8] ring-[#4c78a8]/30',
-  shu: 'border-[#438554] ring-[#438554]/30',
-  wu: 'border-[#c2432f] ring-[#c2432f]/30',
-  neutral: 'border-[#d4a853] ring-[#d4a853]/30',
-};
+const FACTION_RING: Record<FactionId, string> = Object.fromEntries(
+  (Object.keys(FACTION_UI) as FactionId[]).map((fid) => [fid, FACTION_UI[fid].ringClass])
+) as Record<FactionId, string>;
 
 const SIZE_CLASSES: Record<NonNullable<HeroAvatarProps['size']>, string> = {
   xs: 'w-7 h-7 text-xs',

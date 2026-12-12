@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { ChevronDown, Landmark, ScrollText } from 'lucide-react';
 import { PROVINCES, PROVINCE_ORDER } from '../game/data.js';
+import { getActiveFactionIds } from '../game/factions.js';
 import { getScenarioDefinition } from '../game/scenarios/registry.js';
 import type { FactionId, GameState, Language } from '../game/types.js';
 import { tLoc } from '../i18n/translations.js';
+import { FACTION_UI } from '../utils/factionPalette.js';
 
 interface ProvinceRegisterProps {
   state: GameState;
@@ -14,13 +16,12 @@ interface ProvinceRegisterProps {
   onOpenRealm: () => void;
 }
 
-const FACTION_CSS: Record<FactionId, string> = {
-  wei: '#4c78a8',
-  shu: '#438554',
-  wu: '#c2432f',
-  neutral: '#9a8f78',
-};
-const FACTION_BADGE: Record<FactionId, string> = { wei: '魏', shu: '蜀', wu: '吴', neutral: '群' };
+const FACTION_CSS: Record<FactionId, string> = Object.fromEntries(
+  (Object.keys(FACTION_UI) as FactionId[]).map((fid) => [fid, FACTION_UI[fid].fill])
+) as Record<FactionId, string>;
+const FACTION_BADGE: Record<FactionId, string> = Object.fromEntries(
+  (Object.keys(FACTION_UI) as FactionId[]).map((fid) => [fid, FACTION_UI[fid].badge])
+) as Record<FactionId, string>;
 
 /**
  * The realm as a register: every city under its province, with who holds it and how many men.
@@ -76,7 +77,7 @@ export function ProvinceRegister({ state, lang, selectedCityId, onSelectCity, on
         <div className="px-4 pb-3 space-y-2.5">
           {activeProvinces.map((id) => {
             const inProvince = cities.filter((c) => c.province === id);
-            const counts = (['wei', 'shu', 'wu', 'neutral'] as FactionId[])
+            const counts = ([...getActiveFactionIds(state), 'neutral'] as FactionId[])
               .map((fid) => ({ fid, n: inProvince.filter((c) => c.owner === fid).length }))
               .filter((row) => row.n > 0);
             return (

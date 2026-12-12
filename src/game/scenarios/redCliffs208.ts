@@ -1,4 +1,4 @@
-import type { GameState, LocalizedText, StoryEvent } from '../types.js';
+import type { GameState, LocalizedText, PlayableFactionId, StoryEvent } from '../types.js';
 import type { ScenarioDefinition, ScenarioStoryResolution } from './types.js';
 
 function clamp(v: number, min: number, max: number): number {
@@ -254,7 +254,7 @@ function resolveRedCliffsStoryEvent(
   const adjustCity = (id: string, fn: (c: (typeof cities)[string]) => (typeof cities)[string]) => {
     if (cities[id]) cities[id] = fn(cities[id]);
   };
-  const firstOwned = (fid: 'wei' | 'shu' | 'wu', preferred: string[]): string | undefined =>
+  const firstOwned = (fid: PlayableFactionId, preferred: string[]): string | undefined =>
     preferred.find((id) => cities[id]?.owner === fid) ??
     Object.values(cities).find((c) => c.owner === fid)?.id;
 

@@ -1,4 +1,5 @@
 import { DRILL_START, SUPPORT_START } from './cityAspects.js';
+import { createAllFactionsCatalog } from './factions.js';
 import { createInitialHeroes } from './heroes.js';
 import type {
   City,
@@ -183,71 +184,7 @@ export const TACTICS: Record<
 };
 
 export function createInitialFactions(): Record<PlayableFactionId, FactionState> {
-  return {
-    wei: {
-      id: 'wei',
-      name: { en: 'Kingdom of Wei', zh: '曹魏' },
-      shortName: { en: 'Wei', zh: '魏' },
-      rulerName: { en: 'Cao Cao', zh: '曹操' },
-      rulerTitle: { en: 'Chancellor of the Han', zh: '汉丞相 · 魏王' },
-      advisorName: { en: 'Sima Yi', zh: '司马懿' },
-      advisorTitle: { en: 'Grand Strategist', zh: '大军师' },
-      color: '#4c78a8',
-      accent: '#b9d0e6',
-      bannerChar: '魏',
-      traitName: { en: 'Tuntian Agronomy', zh: '屯田强兵' },
-      traitDesc: {
-        en: '+20% Gold & Food tax income each season; cheaper recruitment.',
-        zh: '每季粮饷税收 +20%，中原兵源雄厚。',
-      },
-      difficulty: 'normal',
-      gold: 1150,
-      food: 1300,
-      isEliminated: false,
-    },
-    shu: {
-      id: 'shu',
-      name: { en: 'Kingdom of Shu-Han', zh: '蜀汉' },
-      shortName: { en: 'Shu', zh: '蜀' },
-      rulerName: { en: 'Liu Bei', zh: '刘备' },
-      rulerTitle: { en: 'Prince of Hanzhong', zh: '汉中王 · 昭烈帝' },
-      advisorName: { en: 'Zhuge Liang', zh: '诸葛亮' },
-      advisorTitle: { en: 'Sleeping Dragon', zh: '卧龙军师' },
-      color: '#438554',
-      accent: '#add4b6',
-      bannerChar: '蜀',
-      traitName: { en: 'Benevolent Valor', zh: '仁德精兵' },
-      traitDesc: {
-        en: '+15% combat power led by generals & stronger mountain defense.',
-        zh: '名将统军战力 +15%，蜀道山地防守如铁。',
-      },
-      difficulty: 'challenging',
-      gold: 880,
-      food: 1050,
-      isEliminated: false,
-    },
-    wu: {
-      id: 'wu',
-      name: { en: 'Kingdom of Eastern Wu', zh: '东吴' },
-      shortName: { en: 'Wu', zh: '吴' },
-      rulerName: { en: 'Sun Quan', zh: '孙权' },
-      rulerTitle: { en: 'Lord of Jiangdong', zh: '江东之主 · 吴王' },
-      advisorName: { en: 'Lu Xun', zh: '陆逊' },
-      advisorTitle: { en: 'Grand Commander', zh: '大都督' },
-      color: '#c2432f',
-      accent: '#edb3a5',
-      bannerChar: '吴',
-      traitName: { en: 'Yangtze Fleet', zh: '长江水师' },
-      traitDesc: {
-        en: '+22% Fire Attack & river combat power; prosperous southern trade.',
-        zh: '水战与火攻威力 +22%，江南商贸富庶。',
-      },
-      difficulty: 'hard',
-      gold: 980,
-      food: 1020,
-      isEliminated: false,
-    },
-  };
+  return createAllFactionsCatalog();
 }
 
 /**
